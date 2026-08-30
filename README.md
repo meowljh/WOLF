@@ -1,105 +1,478 @@
 # 🐺 WOLF: World-model for On-demand Language-conditioned Fault Dynamics using Diffusion Transformers for Robotic Arm Simulation
+
 <img src="wolf.png" width="250" height="250"/>
 
 ## 1. Research Overview
-- 목표: Diffusion Transformer 기반의 월드 모델에 Hyper-LoRA를 통합하여, 텍스트 프롬프트로 로봇의 물리적 동역학 (예: 관절 강성, 질량, 마찰 계수 등)을 정밀하게 조작하고 제어하는 연구. 이를 통해 로봇 팔의 결함 진단 및 고장 내성 정책 업데이트에 기여하는 것을 목표로 함.
 
-- 핵심 기여:
+### Objective
 
-    1. Hyper-LoRA를 활용한 언어 조건부 동역학 조작 메커니즘 제안.
+WOLF aims to develop a **language-conditioned world model** for robotic arm simulation by integrating **Hyper-LoRA** into a **Diffusion Transformer (DiT)** architecture. The proposed framework enables precise manipulation and control of a robot's physical dynamics—such as joint stiffness, mass, and friction coefficients—through natural-language prompts.
 
-    2. 월드 모델의 잠재 공간에서 물리 파라미터를 disentangle하고 텍스트와 의미론적으로 정렬하는 방법론 제시.
+The ultimate goal is to leverage this controllable world model for **robot fault diagnosis** and **fault-tolerant policy adaptation**, providing a flexible simulation framework for generating and reasoning about diverse physical failure conditions.
 
-    3. 다양한 물리적 결함 상황을 시뮬레이션하고 제어할 수 있는 가상 환경 구축 및 데이터셋 생성 전략.
+### Key Contributions
 
-- 배경 (Background)
-    1. 월드 모델: 복잡한 환경의 동역학을 학습하여 미래를 예측하고 계획을 세우는 데 활용되는 모델.
+1. **Language-conditioned dynamics manipulation with Hyper-LoRA**  
+   We propose a mechanism that dynamically generates LoRA weight updates conditioned on natural-language descriptions of physical dynamics and faults.
 
-    2. Diffusion Transformer (DiT): Diffusion Model과 Transformer의 결합으로, 시계열 데이터의 장기적인 동역학을 효과적으로 모델링하는 데 강점.
+2. **Disentangled and semantically aligned latent dynamics representation**  
+   We learn a latent space in which underlying physical parameters are disentangled and explicitly aligned with their corresponding semantic descriptions.
 
-    3. LoRA (Low-Rank Adaptation): 대규모 모델의 특정 레이어에 작은 가중치 행렬을 주입하여 효율적인 미세 조정을 가능하게 하는 기법. Hyper-LoRA는 이를 확장하여 외부 조건을 통해 LoRA 가중치를 동적으로 생성.
+3. **Controllable simulation environment and dataset for physical faults**  
+   We construct a simulation framework and data generation pipeline capable of modeling and controlling a wide range of physical parameter variations and robotic failure conditions.
 
-    4. Disentangled Representation Learning: 데이터의 근본적인 생성 요인들을 잠재 공간의 독립적인 차원으로 분리하여 표현하는 학습.
+---
 
-## 2. 방법론 (Methodology)
-- 월드 모델 아키텍처
-    1. Diffusion Transformer (DiT) 기반:
+## 2. Background
 
-        인코더: 관측값 및 행동 시퀀스를 잠재 상태 시퀀스로 변환 (ViT 스타일 패치 임베딩, 1D CNN+MLP). adaLN으로 노이즈 스텝, 행동 정보 조건부 주입.
+### World Models
 
-        전이 모델 (DiT): 노이즈가 추가된 잠재 상태, 시간 스텝, 행동을 입력받아 원래 노이즈를 예측. Hyper-LoRA가 이 Transformer 블록에 가중치(ΔW)를 주입하여 동역학 조작.
+World models learn the underlying dynamics of complex environments and can be used to predict future states, simulate possible outcomes, and support planning and decision-making.
 
-        디코더: 잠재 상태 시퀀스로부터 원본 관측값을 재구성 (MLP, CNN).
+### Diffusion Transformer (DiT)
 
-    2. Hyper-LoRA 통합
-        Hyper-LoRA 네트워크가 텍스트 프롬프트를 입력받아 DiT의 전이 모델 내 Transformer 블록의 어텐션/MLP 레이어에 주입될 ΔW 가중치 쌍을 생성. adaLN을 통해 Hyper-LoRA의 조건부 정보도 효과적으로 주입.
+Diffusion Transformers combine diffusion models with Transformer architectures. Their ability to model complex distributions and long-range dependencies makes them promising for learning high-dimensional and long-horizon dynamics from sequential robotic data.
 
-## 3. 데이터 수집 및 관리
-- 데이터 소스:
+### LoRA and Hyper-LoRA
 
-    1. 온라인 RL 학습 기반: Gymnasium의 locomotion (Ant, Hopper 등) 및 로봇 팔/핸드 (Fetch, Hand) 태스크에서 SAC, PPO, TD3 등 RL 알고리즘으로 정책 학습. 수렴 시점의 정책이나 학습 중 체크포인트 정책을 활용해 데이터 수집 (suboptimal policy).
+**Low-Rank Adaptation (LoRA)** enables parameter-efficient adaptation of large neural networks by injecting low-rank weight updates into selected layers.
 
-    2. 무작위 액션 실행: 상태-행동 공간의 넓은 탐색을 위한 무작위 행동 데이터 수집.
+**Hyper-LoRA** extends this idea by using an external conditioning network to dynamically generate LoRA weight updates. In WOLF, the conditioning signal is provided by natural-language descriptions of physical dynamics, allowing the world model to be dynamically adapted according to textual instructions.
 
-    3. 공개 오프라인 데이터셋: MuJoCo 관련 공개 데이터셋을 추가 활용하여 데이터 부족 보충 및 다양성 증대.
+### Disentangled Representation Learning
 
-- 수집량: 각 물리 파라미터 설정마다 수백만~수천만 환경 스텝의 정책 학습, 전체적으로 수천만~수억 환경 스텝의 데이터 수집 목표. 단일 파라미터 변화 데이터 우선, 이후 다중 조합 확장.
+Disentangled representation learning aims to separate the underlying generative factors of observed data into distinct latent representations. In WOLF, we specifically seek to disentangle physical parameters such as mass, friction, and joint stiffness within the latent dynamics space.
 
-- 효율화: 병렬 시뮬레이션 (VecEnv, Ray RLLib, Isaac Gym/Sim), HDF5/Zarr를 통한 효율적 데이터 저장, 메타데이터 관리, DVC를 통한 데이터셋 버전 관리.
+---
 
-## 4. 손실 함수
-- Denoising Loss (L2): Diffusion Model의 핵심 손실.
+## 3. Methodology
 
-- 재구성 손실 (L2): 잠재 상태로부터 원본 관측값 재구성 정확도 측정.
+### 3.1 World Model Architecture
 
-- Disentanglement Loss: 잠재 변수 간 상호 정보량 최소화 (예: β-VAE의 KLD 항 조절)하여 통계적 독립성 확보.
+WOLF is built on a **Diffusion Transformer-based world model** consisting of an encoder, a latent transition model, and a decoder.
 
-- Auxiliary Loss (물리 파라미터 예측): 잠재 상태의 특정 차원에서 실제 물리 파라미터 값을 예측하고 Ground Truth와 비교하는 L1/L2 손실로 잠재 공간과 물리 파라미터의 명시적 정렬 유도.
+#### Encoder
 
-- 텍스트-잠재 공간 Contrastive Loss: CLIP과 유사하게 텍스트 임베딩과 물리 파라미터 관련 잠재 표현 간의 의미론적 정렬을 대조 학습으로 강화.
+The encoder maps observation-action sequences into a sequence of latent states.
 
-## 5. 단계적 학습 전략
-- 1단계: 월드 모델 사전 학습: 정상/단일 파라미터 데이터로 DiT의 기본적인 동역학 및 잠재 공간 disentanglement 학습. Hyper-LoRA는 비활성화 또는 초기 상태 유지.
+- Observation and action sequences are embedded using **ViT-style patch embeddings** and/or **1D CNN + MLP** modules.
+- The resulting representations are projected into the latent state space.
+- **Adaptive Layer Normalization (adaLN)** is used to condition the model on the diffusion timestep and action information.
 
-- 2단계: Hyper-LoRA 미세 조정: 다양한 물리 파라미터 변화 데이터와 텍스트 프롬프트를 활용하여 Hyper-LoRA가 텍스트 조건부 동역학 변화를 학습. Auxiliary Loss를 추가하여 텍스트-물리 정렬 강화.
+#### Transition Model
 
-## 6. 잠재 공간 Disentanglement 및 텍스트-잠재 공간 정렬 전략
-- 물리 파라미터 예측 헤드: 잠재 상태의 특정 차원에 MLP를 붙여 실제 물리량을 예측, L1/L2 손실로 학습.
+The transition model is implemented as a **Diffusion Transformer (DiT)**.
 
-- 정보 이론적 Disentanglement Loss: 잠재 변수의 통계적 독립성을 강화하여 공간적 분리 촉진.
+Given a noisy latent state sequence, diffusion timestep, and action sequence, the DiT predicts the noise required to recover the original latent dynamics.
 
-- 텍스트-잠재 공간 Contrastive Learning: 텍스트 임베딩과 물리 관련 잠재 표현을 동일 공간에 매핑하고 InfoNCE Loss로 정렬.
+Hyper-LoRA is integrated into the Transformer blocks to dynamically modify the transition dynamics:
 
-- Hyper-LoRA 조건부 학습: 텍스트가 잠재 동역학을 직접 제어하는 수학적 연결을 구축.
+$$
+W' = W + \Delta W
+$$
 
-## 7. 평가 (Evaluation)
-- 절대적인 복원 및 예측 오차:
+where $W$ denotes the original Transformer weights and $\Delta W$ is a low-rank update generated by the Hyper-LoRA network.
 
-    1. 재구성 오차: 원본 관측값과 재구성된 관측값 간의 MAE/MSE.
+The updates are injected into the **self-attention and MLP layers** of selected Transformer blocks.
 
-    2. 예측 오차: 미래 K 스텝 관측값 예측과 실제 관측값 간의 MAE/MSE. Cho A Kim, Jong U Baek (2026)의 연구처럼 정밀한 로봇 제어에서 시뮬레이션 모델의 정확성은 기본 중의 기본이야.
+#### Decoder
 
-- 잠재 공간 조작 (Latent Space Manipulation/Steering):
+The decoder reconstructs the original observations from the generated latent state sequence using lightweight **MLP and CNN-based modules**.
 
-    1. 월드 모델의 잠재 공간에서 특정 물리 파라미터에 해당하는 잠재 차원을 직접 조작.
+---
 
-    2. 조작된 잠재 상태로 생성된 로봇 궤적(raw observation)과 실제 시뮬레이션에서 동일한 물리 파라미터를 변경했을 때 얻은 Ground Truth 궤적을 정량적(MAE/MSE) 및 정성적(시각화)으로 비교하여 Hyper-LoRA의 제어 정확도 및 disentanglement 검증.
+### 3.2 Hyper-LoRA Integration
 
-- 일반화 능력 (Generalization Capability):
+The Hyper-LoRA network takes a natural-language prompt describing a desired physical condition and generates the corresponding LoRA weight updates for the DiT transition model.
 
-    학습 데이터에서 보지 못했던 새로운 물리 파라미터 값 (보간/외삽)이나 새로운 태스크에 대한 동역학 예측 및 잠재 공간 조작의 정확도 평가.
+For example:
 
-- 강건성 (Robustness):
+> "Increase joint friction by 50%."
 
-    관측값/행동 입력에 노이즈 추가, 외부 교란 상황에서 월드 모델 예측의 안정성 측정.
+or
 
-- PCA 분석 (Latent Space PCA Analysis):
+> "Simulate a robot arm with reduced joint stiffness."
 
-    다양한 물리 파라미터 조건에서 얻은 잠재 상태 벡터에 PCA를 적용하여 주성분과 물리 파라미터 간의 상관관계를 분석, disentanglement 정도를 시각적으로 파악.
+The text condition is encoded into a semantic embedding, which is then processed by the Hyper-LoRA network to generate the corresponding low-rank weight updates:
 
-## 8. 예상 결과 및 의의 (Expected Results & Significance)
-- 텍스트를 통해 로봇의 물리적 특성을 직관적으로 조작하고 시뮬레이션할 수 있는 새로운 패러다임 제시.
+$$
+\Delta W = H_\phi(e_{\text{text}})
+$$
 
-- 로봇 시스템의 고장 진단 및 결함 상황에 대한 고장 내성 정책 개발에 기여.
+where $e_{\text{text}}$ is the text embedding and $H_\phi$ denotes the Hyper-LoRA network.
 
-- 월드 모델, Diffusion Transformer, 표현 학습, 언어 조건부 제어 분야에 새로운 연구 방향 제시.
+These generated updates modify the dynamics modeled by the DiT without requiring full model fine-tuning.
+
+In addition, **adaLN-based conditioning** is used to inject conditional information into the Transformer blocks, providing an additional pathway for language-conditioned dynamics control.
+
+---
+
+## 4. Data Collection and Management
+
+### Data Sources
+
+We construct a large-scale simulation dataset from multiple sources.
+
+#### 1. Online RL-Based Data Collection
+
+We train policies using reinforcement learning algorithms such as:
+
+- SAC
+- PPO
+- TD3
+
+on robotic and locomotion environments, including:
+
+- MuJoCo-based locomotion tasks such as Ant and Hopper
+- Robotic manipulation tasks such as Fetch
+- Robotic hand tasks such as Hand
+
+Both converged policies and intermediate checkpoints are used to collect trajectories. Intermediate checkpoints are particularly useful for obtaining **suboptimal and diverse behavior distributions**, improving coverage of the state-action space.
+
+#### 2. Random Action Rollouts
+
+Random or exploratory actions are executed to improve coverage of the state-action space and collect trajectories that are not limited to the behavior distribution of learned policies.
+
+#### 3. Public Offline Datasets
+
+Publicly available MuJoCo and robotic datasets are incorporated to supplement the collected data and increase behavioral and dynamical diversity.
+
+### Dataset Scale
+
+For each physical parameter configuration, we target **millions to tens of millions of environment steps**, resulting in a total dataset of approximately **tens to hundreds of millions of environment steps**.
+
+We initially focus on varying a single physical parameter at a time, followed by experiments involving combinations of multiple physical parameters.
+
+Example physical parameters include:
+
+- Joint stiffness
+- Link mass
+- Joint friction
+- Damping
+- Actuator strength
+- Other physically meaningful simulation parameters
+
+### Efficient Data Generation
+
+Large-scale data collection is accelerated through parallel simulation and distributed RL training.
+
+Potential tools and frameworks include:
+
+- Vectorized environments (VecEnv)
+- Ray / RLlib
+- Isaac Gym / Isaac Sim
+- MuJoCo parallel environments
+
+Trajectory data is stored using efficient formats such as **HDF5** or **Zarr**, together with structured metadata describing the physical configuration, task, policy, and simulation environment.
+
+**DVC** is used for dataset versioning and reproducibility.
+
+---
+
+## 5. Objective Functions
+
+The training objective consists of several complementary losses.
+
+### 5.1 Diffusion Denoising Loss
+
+The primary objective of the diffusion model is an L2 denoising loss:
+
+$$
+\mathcal{L}_{\text{diff}}
+=
+\mathbb{E}
+\left[
+\left\|
+\epsilon - \epsilon_\theta(z_t, t, a)
+\right\|_2^2
+\right]
+$$
+
+where $z_t$ is a noisy latent state, $t$ is the diffusion timestep, and $a$ denotes the action sequence.
+
+### 5.2 Reconstruction Loss
+
+An L2 reconstruction loss is used to ensure that the latent representation preserves sufficient information to reconstruct the original observations:
+
+$$
+\mathcal{L}_{\text{rec}}
+=
+\left\|
+o - \hat{o}
+\right\|_2^2
+$$
+
+### 5.3 Disentanglement Loss
+
+A disentanglement objective is introduced to encourage statistical independence between latent variables corresponding to different physical factors.
+
+Possible approaches include information-theoretic objectives and **β-VAE-style regularization**, where the strength of the KL divergence term can be controlled to promote factorized latent representations.
+
+### 5.4 Auxiliary Physical Parameter Prediction Loss
+
+An auxiliary prediction head is attached to the latent representation to explicitly predict physical parameters.
+
+For a physical parameter $p$:
+
+$$
+\hat{p} = f_\psi(z)
+$$
+
+and the prediction loss can be defined as:
+
+$$
+\mathcal{L}_{\text{phys}}
+=
+\left\|
+p-\hat{p}
+\right\|_1
+\quad \text{or} \quad
+\left\|
+p-\hat{p}
+\right\|_2^2
+$$
+
+This encourages the latent space to preserve and explicitly encode physically meaningful information.
+
+### 5.5 Text-Latent Contrastive Loss
+
+To align language representations with physical latent representations, we introduce a CLIP-style contrastive objective.
+
+Text embeddings and physical latent representations are projected into a shared embedding space and optimized using an **InfoNCE loss**:
+
+$$
+\mathcal{L}_{\text{CL}}
+=
+-\log
+\frac{
+\exp(\mathrm{sim}(z_{\text{phys}}, e_{\text{text}})/\tau)
+}{
+\sum_j
+\exp(\mathrm{sim}(z_{\text{phys}}, e_j)/\tau)
+}
+$$
+
+This encourages semantically corresponding text prompts and physical dynamics representations to be close in the shared embedding space.
+
+### Overall Objective
+
+The total training objective can be formulated as:
+
+$$
+\mathcal{L}
+=
+\lambda_{\text{diff}}\mathcal{L}_{\text{diff}}
++
+\lambda_{\text{rec}}\mathcal{L}_{\text{rec}}
++
+\lambda_{\text{dis}}\mathcal{L}_{\text{dis}}
++
+\lambda_{\text{phys}}\mathcal{L}_{\text{phys}}
++
+\lambda_{\text{CL}}\mathcal{L}_{\text{CL}}
+$$
+
+where each $\lambda$ controls the contribution of the corresponding objective.
+
+---
+
+## 6. Progressive Training Strategy
+
+### Stage 1: World Model Pretraining
+
+The first stage focuses on learning a strong base world model.
+
+- Train on normal dynamics and single-parameter variation datasets.
+- Learn the underlying transition dynamics using the DiT architecture.
+- Learn a structured and disentangled latent representation.
+- Keep Hyper-LoRA disabled or initialized close to zero so that the base dynamics model can be learned without strong conditional perturbations.
+
+### Stage 2: Hyper-LoRA Fine-Tuning
+
+The second stage introduces language-conditioned dynamics manipulation.
+
+- Train on diverse physical parameter configurations.
+- Associate each physical configuration with natural-language descriptions.
+- Enable Hyper-LoRA to generate conditional LoRA updates.
+- Introduce the auxiliary physical parameter prediction loss.
+- Strengthen semantic alignment between text descriptions and latent dynamics representations using contrastive learning.
+
+This two-stage strategy separates **learning general physical dynamics** from **learning controllable language-conditioned dynamics adaptation**.
+
+---
+
+## 7. Latent Disentanglement and Text-Latent Alignment
+
+### Physical Parameter Prediction Head
+
+An MLP prediction head is attached to selected latent dimensions to predict physical parameters directly.
+
+This provides an explicit supervision signal that encourages specific latent components to encode meaningful physical factors.
+
+### Information-Theoretic Disentanglement
+
+We introduce information-theoretic regularization to minimize unwanted statistical dependencies between latent factors.
+
+The goal is to obtain a representation in which changes in one physical parameter have minimal influence on unrelated latent factors.
+
+For example:
+
+$$
+z_{\text{friction}}
+\perp
+z_{\text{mass}}
+\perp
+z_{\text{stiffness}}
+$$
+
+ideally representing approximately independent physical factors.
+
+### Text-Latent Contrastive Learning
+
+Text embeddings and physical latent representations are mapped into a shared semantic space.
+
+Matching pairs such as:
+
+> "high joint friction"
+
+and
+
+> a latent representation generated under high joint friction
+
+are encouraged to have high similarity, while representations corresponding to different physical conditions are pushed apart.
+
+### Hyper-LoRA Conditional Learning
+
+Hyper-LoRA provides the explicit connection between language and dynamics:
+
+$$
+\text{text}
+\rightarrow
+\text{semantic embedding}
+\rightarrow
+\text{Hyper-LoRA}
+\rightarrow
+\Delta W
+\rightarrow
+\text{modified dynamics}
+$$
+
+This formulation allows natural-language prompts to directly control the dynamics represented by the world model.
+
+---
+
+## 8. Evaluation
+
+### 8.1 Absolute Reconstruction and Prediction Accuracy
+
+#### Reconstruction Error
+
+We measure the difference between the original observations and reconstructed observations using:
+
+- Mean Absolute Error (MAE)
+- Mean Squared Error (MSE)
+
+#### Future Prediction Error
+
+Given an initial observation-action sequence, the world model predicts the next $K$ steps. The predicted trajectory is compared against the ground-truth trajectory using MAE and MSE.
+
+Accurate simulation and prediction are fundamental requirements for reliable model-based robotic control, particularly in precision manipulation settings.
+
+---
+
+### 8.2 Latent Space Manipulation / Steering
+
+We directly manipulate latent representations associated with specific physical parameters.
+
+For example, a latent representation corresponding to joint friction can be shifted toward a higher-friction configuration.
+
+The resulting trajectory generated by the world model is then compared with a ground-truth simulation in which the corresponding physical parameter is explicitly modified.
+
+Evaluation includes:
+
+- Trajectory MAE / MSE
+- Joint-level state error
+- End-effector position error
+- Velocity and acceleration error
+- Qualitative trajectory visualization
+
+This experiment directly evaluates whether the learned latent representation provides **accurate and controllable physical parameter manipulation**.
+
+---
+
+### 8.3 Generalization Capability
+
+We evaluate generalization to physical configurations that are not observed during training.
+
+#### Interpolation
+
+Evaluate unseen parameter values within the training range.
+
+For example:
+
+$$
+\text{train: } \{0.5, 1.0, 2.0\}
+$$
+
+$$
+\text{test: } \{0.75, 1.5\}
+$$
+
+#### Extrapolation
+
+Evaluate parameter values outside the training range.
+
+This measures whether the model learns a meaningful representation of physical dynamics rather than simply memorizing individual configurations.
+
+We also evaluate transfer to **unseen tasks** and potentially unseen combinations of physical parameters.
+
+---
+
+### 8.4 Robustness
+
+The robustness of the world model is evaluated under perturbed inputs.
+
+Experimental conditions include:
+
+- Observation noise
+- Action noise
+- Sensor perturbations
+- External disturbances
+- Partial observation corruption
+
+We measure prediction stability and degradation in trajectory accuracy under increasing levels of perturbation.
+
+---
+
+### 8.5 Latent Space PCA Analysis
+
+Principal Component Analysis (PCA) is applied to latent state representations collected under different physical parameter configurations.
+
+We analyze the relationship between principal components and physical parameters to qualitatively assess whether different physical factors form separable structures in the latent space.
+
+Example visualizations include:
+
+- PCA colored by friction coefficient
+- PCA colored by joint stiffness
+- PCA colored by mass
+- PCA under multiple simultaneous parameter changes
+
+A well-disentangled representation is expected to exhibit structured variation along directions associated with individual physical factors.
+
+---
+
+## 9. Expected Results and Significance
+
+WOLF aims to establish a new paradigm for **language-driven manipulation of robot dynamics in learned world models**.
+
+The expected outcomes are:
+
+- **Intuitive physical dynamics control:** Users can modify robot physical properties through natural-language instructions.
+- **Controllable fault simulation:** Diverse physical failure modes can be generated without retraining the entire world model.
+- **Disentangled physical representations:** Physical factors such as friction, mass, and stiffness are represented in a structured latent space.
+- **Language-dynamics alignment:** Natural-language descriptions are semantically aligned with the corresponding physical dynamics.
+- **Fault diagnosis:** The learned latent representation can provide useful information for identifying underlying physical faults.
+- **Fault-tolerant policy adaptation:** Simulated fault conditions can be used to develop and evaluate policies that remain effective under altered robot dynamics.
+- **Efficient model adaptation:** Hyper-LoRA enables parameter-efficient modification of the world model instead of requiring full-model fine-tuning.
+
+Ultimately, WOLF aims to bridge **world models, diffusion transformers, disentangled representation learning, parameter-efficient adaptation, and language-conditioned robotic control**, providing a flexible foundation for simulation-based robot fault diagnosis and fault-tolerant control.
