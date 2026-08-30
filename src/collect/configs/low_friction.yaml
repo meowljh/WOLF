@@ -1,0 +1,2 @@
+# 바닥의 마찰계수를 default parameter인 1.0 대비 감소
+friction_multiplier: !float 0.1

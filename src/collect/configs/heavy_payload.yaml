@@ -1,0 +1,2 @@
+# 로봇의 전체 링크 질량을 기본값 대비 증가
+mass_multiplier: !!float 1.5
