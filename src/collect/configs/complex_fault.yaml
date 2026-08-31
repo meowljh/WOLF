@@ -1,4 +1,0 @@
-# 중력 약화, 마찰력 감소, 질량 증가 등 상황이 동시 발생함
-gravity_z: !!float -5.0
-friction_multiplier: !!float 0.5
-mass_multiplier: !!float 1.2

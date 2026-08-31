@@ -1,6 +1,6 @@
 import os
 ROOT = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/')
-BASE = os.path.dirname(ROOT).replace('\\', '/')
+BASE = os.path.dirname(os.path.dirname(ROOT)).replace('\\', '/')
 
 model_path_dict = {
     #

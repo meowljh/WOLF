@@ -1,0 +1,14 @@
+# Test-time PID-guidance hyperparameters (WOLF README Section 3.2 / 6).
+# Set by tuning/ziegler_nichols.py (Stage 1) then tuning/validation_sweep.py (Stage
+# 2) - never gradient descent. Placeholder values below; overwritten by tuning output.
+pid_mode: PD # "P" | "PD" | "PID" - see README Section 3.2 and Section 8.6 ablation
+
+gains:
+  kp: [1.0, 1.0, 1.0, 1.0, 1.0] # grip_pos(3) + gripper_state(2)
+  ki: [0.0, 0.0, 0.0, 0.0, 0.0]
+  kd: [0.1, 0.1, 0.1, 0.1, 0.1]
+  integral_clamp: 1.0
+
+guidance:
+  w: 1.0
+  gamma: 0.8 # horizon-decay base (README Section 3.2)

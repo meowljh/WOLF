@@ -1,0 +1,12 @@
+# Diffuser architecture / training config (WOLF README Section 3.1 / 5).
+horizon: 8 # H
+hidden_dim: 256
+depth: 4
+num_heads: 4
+num_diffusion_timesteps: 1000
+noise_schedule: cosine
+condition_on_success: false # set true to use the Decision-Diffuser-style alternative
+# to hard-filtering the training dataset (README Section 4, point 4)
+
+loss_weights:
+  diffusion: 1.0

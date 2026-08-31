@@ -1,0 +1,41 @@
+# Example Robust-Gymnasium evaluation sweep for FetchPickAndPlace (WOLF README
+# Section 4, "Robust-Gymnasium's Role: Evaluation Only" - never used for training).
+env_name: FetchPickAndPlace-v3
+
+sweep:
+  - name: grasp_force_reduced
+    robust_type: dynamics
+    noise_factor: robust_force
+    noise_type: gauss
+    overrides:
+      robust_force_sigma: 0.1
+
+  - name: arm_friction_increased
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides:
+      noise_sigma: 0.15
+
+  - name: object_mass_increased
+    robust_type: dynamics
+    noise_factor: robust_shape
+    noise_type: gauss
+    overrides:
+      robust_shape_sigma: 0.2
+
+  - name: sensor_noise
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides:
+      noise_sigma: 0.02
+
+  # Held out from the main evaluation sweep - use only for Stage 2 gain tuning
+  # (README Section 6, `tuning/validation_sweep.py`).
+  - name: validation_only_moderate_friction
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides:
+      noise_sigma: 0.08

@@ -1,3 +1,21 @@
+# local editable install - provides the `robust_gymnasium` package used by
+# src/envs/robust_env.py and src/envs/disruption_specs.py for evaluation only
+# (README Section 4 - never used for diffuser/expert-policy training).
+#
+# DO NOT `pip install -r Robust-Gymnasium/requirements.txt` - it pulls in a much
+# broader dependency set than this project needs (robosuite, jax, open3d,
+# pybullet-svl, sphinx, ...) including pygame==2.1.3, which has no prebuilt wheel
+# for recent Python (verified: Python 3.14) and fails to build from source on
+# Windows (distutils.msvccompiler was removed). pygame is Box2D-rendering-only and
+# not needed for the Fetch/MuJoCo tasks this project uses. Verified working install
+# procedure instead:
+#   PYTHONUTF8=1 pip install -e ./Robust-Gymnasium --no-deps
+#   pip install openai   # the only actually-missing eager import for the Fetch path
+# (PYTHONUTF8=1 works around setup.py's `open("README.md")` failing to decode under
+# a non-UTF-8 Windows locale, e.g. Korean cp949.)
+-e ./Robust-Gymnasium
+openai
+
 absl-py==2.5.0
 build==1.6.0
 click==8.5.0

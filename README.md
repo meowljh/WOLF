@@ -1,478 +1,353 @@
-# 🐺 WOLF: World-model for On-demand Language-conditioned Fault Dynamics using Diffusion Transformers for Robotic Arm Simulation
+# 🐺 WOLF: World-model-free, On-demand, Learning-free Feedback for Sim2Real-Robust Diffusion Policies
 
 <img src="wolf.png" width="250" height="250"/>
 
 ## 1. Research Overview
 
+### Scope
+
+WOLF targets exactly four tasks: [Gymnasium-Robotics](https://github.com/Farama-Foundation/Gymnasium-Robotics) **Fetch** — `FetchReach`, `FetchPush`, `FetchSlide`, `FetchPickAndPlace`. All four share one base environment (`fetch_env.py`) and differ only in reward/task setup and whether an object is present (`has_object`), which keeps the architecture, data collection, and evaluation infrastructure identical across all four — only the task-specific reward/success criterion changes. Locomotion tasks (Ant, Hopper, HalfCheetah, Walker2d) discussed in earlier iterations of this project (Section 10) are out of scope; where earlier design notes assumed a locomotion-style free-body/joint-angle state, this document has been revised to reflect Fetch's actual state and action structure instead (Section 3.2, Section 7).
+
 ### Objective
 
-WOLF aims to develop a **language-conditioned world model** for robotic arm simulation by integrating **Hyper-LoRA** into a **Diffusion Transformer (DiT)** architecture. The proposed framework enables precise manipulation and control of a robot's physical dynamics—such as joint stiffness, mass, and friction coefficients—through natural-language prompts.
+WOLF trains a **single** component: a [Diffuser](https://arxiv.org/abs/2205.09991)-style diffusion model that jointly generates a **state-and-action trajectory** $(\hat q_{t+1}, a_t, \hat q_{t+2}, a_{t+1}, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the current real state. It is trained **only** on trajectories from a clean, undisturbed simulator — it never sees a single perturbed dynamics configuration during training.
 
-The ultimate goal is to leverage this controllable world model for **robot fault diagnosis** and **fault-tolerant policy adaptation**, providing a flexible simulation framework for generating and reasoning about diverse physical failure conditions.
+At deployment, this diffuser's weights are never updated. Robustness comes entirely from **how it is sampled**. Because the diffuser predicts states as well as actions, every time it plans it also predicts, for free, what it expects to happen next — no separate world model, critic, or physics simulator is needed to obtain this reference. At each control step, the discrepancy between that prediction and what is actually measured by the robot's own sensors is fed back as a classical **PID control law**, injected directly as an additive drift term in the diffusion model's reverse SDE (the same mathematical slot classifier/reward guidance normally occupies). This closes the loop between "the sim2real gap" and "the correction applied" without ever identifying, modeling, or learning what the disruption actually is.
 
 ### Key Contributions
 
-1. **Language-conditioned dynamics manipulation with Hyper-LoRA**  
-   We propose a mechanism that dynamically generates LoRA weight updates conditioned on natural-language descriptions of physical dynamics and faults.
-
-2. **Disentangled and semantically aligned latent dynamics representation**  
-   We learn a latent space in which underlying physical parameters are disentangled and explicitly aligned with their corresponding semantic descriptions.
-
-3. **Controllable simulation environment and dataset for physical faults**  
-   We construct a simulation framework and data generation pipeline capable of modeling and controlling a wide range of physical parameter variations and robotic failure conditions.
+1. **A single learned component.** No world model, no context encoder, no critic, no adversary, no online parameter estimator. The only thing ever trained is the diffuser, and only on clean data.
+2. **PID guidance as an SDE drift term.** We give a precise formulation of classical proportional-integral-derivative feedback as the guidance signal inside a score-based diffusion sampler, correctly separating the diffusion process's own internal (denoising) time axis from the real control-loop time axis the PID terms accumulate over.
+3. **No disruption model of any kind.** The correction never tries to identify *what* is disrupted (no learned latent, no estimated physical parameter). It only reacts to the *observed* mismatch between the diffuser's own nominal-trained expectation and real sensor measurement — which is well-defined and available regardless of what caused the mismatch.
+4. **Robust-Gymnasium is needed only for evaluation, not training.** Because no disruption-swept dataset is required anywhere in the pipeline, [Robust-Gymnasium](https://github.com/SafeRL-Lab/Robust-Gymnasium)'s disruptor is used exclusively to construct the test-time robustness benchmark (Section 8), not to build training data (Section 4 shrinks to "collect clean trajectories").
 
 ---
 
 ## 2. Background
 
-### World Models
+### Diffuser: Planning by Joint State-Action Diffusion
 
-World models learn the underlying dynamics of complex environments and can be used to predict future states, simulate possible outcomes, and support planning and decision-making.
+[Diffuser](https://arxiv.org/abs/2205.09991) (Janner et al., 2022) models an entire trajectory $\tau = (s_0, a_0, s_1, a_1, \dots, s_H, a_H)$ as a single object generated by a diffusion model, rather than diffusing actions alone conditioned on a separately-modeled observation (as in [Diffusion Policy](https://arxiv.org/abs/2303.04137), Chi et al., 2023 — a pattern WOLF considered and moved away from, Section 10). The consequence that matters for WOLF: because states are generated jointly with actions, a trained Diffuser-style model always produces its own prediction of what should happen next as a byproduct of planning, with no extra machinery required to obtain it.
 
-### Diffusion Transformer (DiT)
+### Score-Based Diffusion SDEs and Guidance
 
-Diffusion Transformers combine diffusion models with Transformer architectures. Their ability to model complex distributions and long-range dependencies makes them promising for learning high-dimensional and long-horizon dynamics from sequential robotic data.
+Diffusion models can be written as a reverse-time SDE (Song et al., 2021):
 
-### LoRA and Hyper-LoRA
+$$
+dx_\tau = \big[f(x_\tau,\tau) - g(\tau)^2 s_\theta(x_\tau,\tau)\big]\,d\tau + g(\tau)\,d\bar w_\tau, \qquad \tau: 1 \to 0
+$$
 
-**Low-Rank Adaptation (LoRA)** enables parameter-efficient adaptation of large neural networks by injecting low-rank weight updates into selected layers.
+where $s_\theta \approx \nabla_x \log p_\tau(x)$ is the learned score and $\tau$ is the model's own internal denoising-time axis (distinct from real, physical time). $g(\tau)$ is the SDE's diffusion coefficient — it is exactly the same noise schedule already used elsewhere in this project (e.g. a cosine schedule): for a Variance-Preserving/DDPM-style schedule, $f(x,\tau) = -\tfrac12\beta(\tau)x$ and $g(\tau) = \sqrt{\beta(\tau)}$. Classifier/reward guidance (Dhariwal & Nichol, 2021) adds an extra drift term built from the gradient of some external objective, without retraining $s_\theta$. WOLF's guidance term (Section 3.2) is built the same way, except the "external objective" is realized as a classical control law rather than a learned or hand-differentiated cost.
 
-**Hyper-LoRA** extends this idea by using an external conditioning network to dynamically generate LoRA weight updates. In WOLF, the conditioning signal is provided by natural-language descriptions of physical dynamics, allowing the world model to be dynamically adapted according to textual instructions.
+**$s_\theta$ is not a separate network from $\epsilon_\theta$.** WOLF's diffuser is trained with the standard noise-prediction loss (Section 3.1/5), which is mathematically equivalent to the score up to a fixed rescaling by the noise schedule's standard deviation $\sigma_\tau$:
 
-### Disentangled Representation Learning
+$$
+s_\theta(x_\tau,\tau) = -\frac{\epsilon_\theta(x_\tau,\tau,z_t)}{\sigma_\tau}
+$$
 
-Disentangled representation learning aims to separate the underlying generative factors of observed data into distinct latent representations. In WOLF, we specifically seek to disentangle physical parameters such as mass, friction, and joint stiffness within the latent dynamics space.
+Every place this document writes $s_\theta$, it means "the already-defined $\epsilon_\theta$, rescaled" — no additional model is ever trained.
+
+### Classical Feedback (PID) Control
+
+A PID controller corrects a system without ever modeling *why* it deviates from a reference — it reacts only to the *observed* error $e(t)$ between a reference and a measurement, using a proportional, integral, and derivative term. This is the most extensively validated robust-control technique that exists, and it is what most real robots' low-level joint controllers already are. WOLF's contribution is not PID control itself, but where it is injected: directly into a generative diffusion planner's sampling process, at the level of a jointly-predicted future trajectory rather than a single scalar setpoint.
+
+### Robust-Gymnasium and the Environment Disruptor
+
+[Robust-Gymnasium](https://github.com/SafeRL-Lab/Robust-Gymnasium) provides a unified perturbation interface (`robust_type` / `robust_config`) injecting disturbances into state, action, reward, and dynamics, in random, adversarial, fixed-selection, or domain-shift modes, across 170+ MuJoCo-based tasks, including Fetch. In WOLF's final design it is used exclusively to construct the evaluation sweep (Section 8) — the diffuser is never trained on anything it produces. For the Fetch scope, the relevant `dynamics` disruptions are exactly the ones already anticipated in this project's earliest design notes (`src/tools/xml_dict.py`'s original comments): gripper grasp-force reduction, arm joint friction increase, and manipulated-object mass increase — Robust-Gymnasium's `robust-force`/`robust-shape` and `dynamics` noise factors map directly onto these.
 
 ---
 
 ## 3. Methodology
 
-### 3.1 World Model Architecture
+### 3.1 Diffuser Policy Architecture
 
-WOLF is built on a **Diffusion Transformer-based world model** consisting of an encoder, a latent transition model, and a decoder.
+A single diffusion model generates the joint sequence $x = (\hat q_{t+1}, a_t, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the real current state $z_t$ (via adaLN, as elsewhere in this project). It is trained with the standard diffusion denoising objective on trajectories collected **only** from the clean, undisturbed simulator:
 
-#### Encoder
-
-The encoder maps observation-action sequences into a sequence of latent states.
-
-- Observation and action sequences are embedded using **ViT-style patch embeddings** and/or **1D CNN + MLP** modules.
-- The resulting representations are projected into the latent state space.
-- **Adaptive Layer Normalization (adaLN)** is used to condition the model on the diffusion timestep and action information.
-
-#### Transition Model
-
-The transition model is implemented as a **Diffusion Transformer (DiT)**.
-
-Given a noisy latent state sequence, diffusion timestep, and action sequence, the DiT predicts the noise required to recover the original latent dynamics.
-
-Hyper-LoRA is integrated into the Transformer blocks to dynamically modify the transition dynamics:
+**What $q$ is, concretely, for Fetch.** Verified against `Gymnasium-Robotics/gymnasium_robotics/envs/fetch/fetch_env.py`: $q = (\text{grip\_pos} \in \mathbb{R}^3,\ \text{gripper\_state} \in \mathbb{R}^2)$ — the gripper's Cartesian position and finger-joint opening. This is deliberately low-dimensional and, importantly, **purely Euclidean** (Section 3.2). The manipulated object's pose (`object_pos`, `object_rel_pos`, and `object_rot` — reported as Euler angles via `rotations.mat2euler`, present only when `has_object=True`, i.e. Push/Slide/PickAndPlace but not Reach) is part of the diffuser's *observation input* $z_t$, but is **not** part of $q$ and is never tracked or corrected via PID (Section 3.2) — WOLF commands the gripper, not the object; the object's behavior is an emergent consequence of correctly-tracked gripper motion, not a directly controlled reference.
 
 $$
-W' = W + \Delta W
+\mathcal{L}_{\text{diff}} = \mathbb{E}\Big[\big\| \epsilon - \epsilon_\theta(x_\tau, \tau, z_t) \big\|_2^2\Big]
 $$
 
-where $W$ denotes the original Transformer weights and $\Delta W$ is a low-rank update generated by the Hyper-LoRA network.
+No reward model, value function, or dynamics-context embedding is part of this architecture — the state-prediction half of $x$ *is* what earlier iterations of this project needed a separate world model to obtain (Section 10).
 
-The updates are injected into the **self-attention and MLP layers** of selected Transformer blocks.
+### 3.2 PID-Guided Test-Time Sampling
 
-#### Decoder
+Let $t$ index real control steps and $\tau$ index the diffuser's internal denoising steps for one planning call. At control step $t$:
 
-The decoder reconstructs the original observations from the generated latent state sequence using lightweight **MLP and CNN-based modules**.
-
----
-
-### 3.2 Hyper-LoRA Integration
-
-The Hyper-LoRA network takes a natural-language prompt describing a desired physical condition and generates the corresponding LoRA weight updates for the DiT transition model.
-
-For example:
-
-> "Increase joint friction by 50%."
-
-or
-
-> "Simulate a robot arm with reduced joint stiffness."
-
-The text condition is encoded into a semantic embedding, which is then processed by the Hyper-LoRA network to generate the corresponding low-rank weight updates:
+**Tracking error**, purely from sensor measurement — no model of the disruption is involved:
 
 $$
-\Delta W = H_\phi(e_{\text{text}})
+e(t) = \hat q_t - q_t^{\text{real}} \in \mathbb{R}^5
 $$
 
-where $e_{\text{text}}$ is the text embedding and $H_\phi$ denotes the Hyper-LoRA network.
+where $\hat q_t$ was this diffuser's own prediction (made at the *previous* planning call) for what the current state would be, and $q_t^{\text{real}}$ is what the robot's sensors actually report. Because $q$ is exactly $(\text{grip\_pos}, \text{gripper\_state})$ for Fetch (Section 3.1) — Cartesian position and a finger-joint opening, both ordinary Euclidean quantities — **plain subtraction is correct here**, with no orientation/rotation component to worry about: Fetch's gripper orientation is held at a fixed constant quaternion and is never commanded by the action (Section 7), so no $SO(3)$ error term is needed for this scope. (This would not hold for a free-body task like Ant/Humanoid, where the root orientation is a genuine quaternion degree of freedom — out of scope here, Section 1. **Appendix A** works out why plain subtraction specifically breaks for that case, and what replaces it, as an inactive extension.)
 
-These generated updates modify the dynamics modeled by the DiT without requiring full model fine-tuning.
+**Discrete PID law**, computed once per control step from the real, observed history of $e$:
 
-In addition, **adaLN-based conditioning** is used to inject conditional information into the Transformer blocks, providing an additional pathway for language-conditioned dynamics control.
+$$
+u_{\text{PID}}(t) = K_p\, e(t) \;+\; K_i \sum_{s \le t} e(s)\,\Delta t \;+\; K_d\, \frac{e(t) - e(t-\Delta t)}{\Delta t}
+$$
+
+$K_p, K_i, K_d$ are fixed, hand-set **diagonal $5\times5$ gain matrices** — not scalars. The 3 Cartesian position dimensions and the 2 gripper-opening dimensions have different physical scales and actuator authority (Section 3.1's mocap-displacement action space, Section 7), so a single shared gain is not meaningful across them; this is standard PID practice, not a limitation specific to WOLF. Gains are never learned (Section 6 gives the tuning procedure). The integral term includes standard **anti-windup clamping** to bound $\sum_s e(s)\Delta t$, a numerical safeguard, not a learned mechanism.
+
+**Which terms to include is itself an open, per-task question, not a fixed design choice.** $K_i$ corrects persistent/systematic bias (e.g. a constantly elevated friction) but risks windup; $K_d$ damps fast oscillation but amplifies sensor noise (it differentiates a discrete, noisy signal). P-only, PD, and full PID are all valid configurations of the *same* mechanism — Section 8.6 treats which terms are actually necessary as an ablation to run, not something assumed in advance.
+
+**Guided reverse SDE**, for the *next* planning call at $t$: $u_{\text{PID}}(t)$ is held constant across the diffuser's own internal $\tau: 1 \to 0$ sweep (it only changes between control steps, never within one):
+
+$$
+dx_\tau = \Big[f(x_\tau,\tau) - g(\tau)^2\big(s_\theta(x_\tau,\tau) - w\, \Gamma \odot u_{\text{PID}}(t)\big)\Big]\,d\tau + g(\tau)\,d\bar w_\tau
+$$
+
+$w$ is a fixed guidance strength; $\Gamma = (\gamma^0, \gamma^1, \dots, \gamma^{H-1})$ decays the correction across the predicted horizon (near-term predicted states are corrected more than far-future ones — a fixed offset applied uniformly across the whole horizon is not a well-justified assumption). The correction is only applied to the state-component slices of $x_\tau$, since $e(t)$ is a state-space quantity.
+
+At $\tau = 0$, the resulting $x$ gives $a_t$ (executed on the real robot) and $\hat q_{t+1}$ (retained as next step's prediction for computing $e(t+1)$).
+
+#### Discrete, Implementable Form
+
+The continuous SDE above is the theoretical formalism; what actually runs in `src/` is a discrete DDPM-style ancestral sampler. Using $s_\theta = -\epsilon_\theta/\sigma_\tau$ (Section 2), the guided epsilon prediction at each denoising step is:
+
+$$
+\tilde\epsilon_\theta(x_\tau,\tau,z_t) = \epsilon_\theta(x_\tau,\tau,z_t) - \sqrt{1-\bar\alpha_\tau}\;\, w\, \Gamma \odot u_{\text{PID}}(t)
+$$
+
+substituted into the ordinary DDPM ancestral update:
+
+$$
+x_{\tau-1} = \frac{1}{\sqrt{\alpha_\tau}}\Big(x_\tau - \frac{1-\alpha_\tau}{\sqrt{1-\bar\alpha_\tau}}\,\tilde\epsilon_\theta(x_\tau,\tau,z_t)\Big) + \sigma_\tau z, \qquad z \sim \mathcal N(0,I)
+$$
+
+$u_{\text{PID}}(t)$ is computed once per control step (not per denoising step $\tau$) and reused across every $\tau$ in that one planning call's ancestral sampling loop.
+
+### 3.3 Deployment Loop
+
+At every control step:
+
+1. Encode $z_t$ from the real current observation.
+2. Run the diffuser's reverse SDE with guidance drift $u_{\text{PID}}(t)$ (Section 3.2) to sample $x$.
+3. Execute $a_t$ (the first action in $x$).
+4. Read the real next state $q_{t+1}^{\text{real}}$ from sensors.
+5. Compute $e(t+1) = \hat q_{t+1} - q_{t+1}^{\text{real}}$; update the running P/I/D terms.
+6. Repeat.
+
+No network weight is touched anywhere in this loop. No simulator, world model, or estimator of any kind is invoked — step 2 uses only the diffuser's own trained weights plus the arithmetic PID term from step 5 of the *previous* iteration.
+
+### 3.4 Why No Disruption Model Is Needed
+
+Earlier iterations of this project (Section 10) all shared one structural assumption: *first identify what is disrupted (a learned latent, an estimated physical parameter), then correct for it.* Every one of them therefore failed exactly when the real disruption fell outside whatever they could identify — a learned model outside its training distribution, a physics-equation model outside its assumed parametric family.
+
+PID guidance never tries to identify the disruption at all. It only reacts to the **observed** consequence of the disruption — the gap between what a nominally-trained diffuser expected and what sensors actually report. That gap is measurable regardless of its cause, known or novel, parametric or structural. This is precisely the property that makes classical feedback control robust without a disturbance model, and it is why this design was chosen over every richer alternative explored earlier (Section 10).
+
+**This does not make the method universally robust.** It is a reactive, not anticipatory, correction: it cannot prevent a large deviation before it happens, only reduce it after it is observed, and like any fixed-gain feedback loop it can be under-damped or oscillatory if the real disruption is far outside the regime the gains were tuned for. Section 8 evaluates exactly this boundary.
 
 ---
 
 ## 4. Data Collection and Management
 
-### Data Sources
+### What Is Actually Needed
 
-We construct a large-scale simulation dataset from multiple sources.
+Only clean, undisturbed trajectories, to train the diffuser (Section 3.1). No disruptor sweep, no HDF5 dataset spanning physical parameter combinations, no metadata bookkeeping for disruption configurations — the large-scale data pipeline earlier iterations of this project required (Section 10) is no longer part of training at all.
 
-#### 1. Online RL-Based Data Collection
+### Collection: No Pre-Existing Expert Dataset Exists for Fetch — Build One via SAC+HER
 
-We train policies using reinforcement learning algorithms such as:
+Fetch tasks have sparse, binary success rewards, and there is no off-the-shelf expert demonstration dataset for them (unlike, e.g., D4RL for locomotion). These exact four tasks are the original benchmark for **Hindsight Experience Replay** (Andrychowicz et al., 2017), which is the standard, well-established way to make sparse-reward Fetch tasks tractable for off-the-shelf RL. Concretely, per task:
 
-- SAC
-- PPO
-- TD3
+1. **Train SAC+HER (or DDPG+HER) to convergence in the clean environment** (plain `gymnasium_robotics`, no Robust-Gymnasium involved). Off-the-shelf, unmodified — this is deliberately the least novel step in the whole pipeline.
+2. **Roll out the converged policy** (near-deterministic) to collect a large batch of episodes.
+3. **Filter to successful episodes only.** This is not optional. $\hat q$ is used directly as the PID reference (Section 3.2) — training on unfiltered data (including failures) risks the diffuser generating a plausible-looking but *unsuccessful* reference trajectory, which would then actively guide the corrected action toward failure rather than away from it.
+4. *(Optional alternative to hard filtering.)* Condition the diffuser on a binary success flag at training time (Decision-Diffuser-style, Ajay et al., 2022) and always condition on "success $=1$" at sampling time — lets all collected data be used while still steering generation toward successful references.
 
-on robotic and locomotion environments, including:
+Given Fetch's low-dimensional state ($q \in \mathbb{R}^5$, Section 3.1), on the order of tens of thousands of successful episodes per task is a reasonable starting budget — far smaller than typical D4RL-scale datasets. A separate diffuser is trained per task by default (simpler, no cross-task interference); a shared multi-task diffuser conditioned on task identity is a possible later extension, not the default.
 
-- MuJoCo-based locomotion tasks such as Ant and Hopper
-- Robotic manipulation tasks such as Fetch
-- Robotic hand tasks such as Hand
+Standard tools apply for storage/versioning: HDF5/Zarr, DVC.
 
-Both converged policies and intermediate checkpoints are used to collect trajectories. Intermediate checkpoints are particularly useful for obtaining **suboptimal and diverse behavior distributions**, improving coverage of the state-action space.
+### Robust-Gymnasium's Role: Evaluation Only
 
-#### 2. Random Action Rollouts
-
-Random or exploratory actions are executed to improve coverage of the state-action space and collect trajectories that are not limited to the behavior distribution of learned policies.
-
-#### 3. Public Offline Datasets
-
-Publicly available MuJoCo and robotic datasets are incorporated to supplement the collected data and increase behavioral and dynamical diversity.
-
-### Dataset Scale
-
-For each physical parameter configuration, we target **millions to tens of millions of environment steps**, resulting in a total dataset of approximately **tens to hundreds of millions of environment steps**.
-
-We initially focus on varying a single physical parameter at a time, followed by experiments involving combinations of multiple physical parameters.
-
-Example physical parameters include:
-
-- Joint stiffness
-- Link mass
-- Joint friction
-- Damping
-- Actuator strength
-- Other physically meaningful simulation parameters
-
-### Efficient Data Generation
-
-Large-scale data collection is accelerated through parallel simulation and distributed RL training.
-
-Potential tools and frameworks include:
-
-- Vectorized environments (VecEnv)
-- Ray / RLlib
-- Isaac Gym / Isaac Sim
-- MuJoCo parallel environments
-
-Trajectory data is stored using efficient formats such as **HDF5** or **Zarr**, together with structured metadata describing the physical configuration, task, policy, and simulation environment.
-
-**DVC** is used for dataset versioning and reproducibility.
+The disruptor-swept sweeps (`robust_type`, `noise_factor`, `noise_type`, magnitude ranges) previously used to build a training dataset (Section 10) are now defined only in `configs/disruption_sweeps/*.yaml` for the evaluation suite (Section 8) — they parameterize *test* conditions, not training data.
 
 ---
 
 ## 5. Objective Functions
 
-The training objective consists of several complementary losses.
-
-### 5.1 Diffusion Denoising Loss
-
-The primary objective of the diffusion model is an L2 denoising loss:
+There is exactly one training objective in the entire system:
 
 $$
-\mathcal{L}_{\text{diff}}
-=
-\mathbb{E}
-\left[
-\left\|
-\epsilon - \epsilon_\theta(z_t, t, a)
-\right\|_2^2
-\right]
+\mathcal{L}_{\text{diff}} = \mathbb{E}\Big[\big\| \epsilon - \epsilon_\theta(x_\tau, \tau, z_t) \big\|_2^2\Big]
 $$
 
-where $z_t$ is a noisy latent state, $t$ is the diffusion timestep, and $a$ denotes the action sequence.
-
-### 5.2 Reconstruction Loss
-
-An L2 reconstruction loss is used to ensure that the latent representation preserves sufficient information to reconstruct the original observations:
-
-$$
-\mathcal{L}_{\text{rec}}
-=
-\left\|
-o - \hat{o}
-\right\|_2^2
-$$
-
-### 5.3 Disentanglement Loss
-
-A disentanglement objective is introduced to encourage statistical independence between latent variables corresponding to different physical factors.
-
-Possible approaches include information-theoretic objectives and **β-VAE-style regularization**, where the strength of the KL divergence term can be controlled to promote factorized latent representations.
-
-### 5.4 Auxiliary Physical Parameter Prediction Loss
-
-An auxiliary prediction head is attached to the latent representation to explicitly predict physical parameters.
-
-For a physical parameter $p$:
-
-$$
-\hat{p} = f_\psi(z)
-$$
-
-and the prediction loss can be defined as:
-
-$$
-\mathcal{L}_{\text{phys}}
-=
-\left\|
-p-\hat{p}
-\right\|_1
-\quad \text{or} \quad
-\left\|
-p-\hat{p}
-\right\|_2^2
-$$
-
-This encourages the latent space to preserve and explicitly encode physically meaningful information.
-
-### 5.5 Text-Latent Contrastive Loss
-
-To align language representations with physical latent representations, we introduce a CLIP-style contrastive objective.
-
-Text embeddings and physical latent representations are projected into a shared embedding space and optimized using an **InfoNCE loss**:
-
-$$
-\mathcal{L}_{\text{CL}}
-=
--\log
-\frac{
-\exp(\mathrm{sim}(z_{\text{phys}}, e_{\text{text}})/\tau)
-}{
-\sum_j
-\exp(\mathrm{sim}(z_{\text{phys}}, e_j)/\tau)
-}
-$$
-
-This encourages semantically corresponding text prompts and physical dynamics representations to be close in the shared embedding space.
-
-### Overall Objective
-
-The total training objective can be formulated as:
-
-$$
-\mathcal{L}
-=
-\lambda_{\text{diff}}\mathcal{L}_{\text{diff}}
-+
-\lambda_{\text{rec}}\mathcal{L}_{\text{rec}}
-+
-\lambda_{\text{dis}}\mathcal{L}_{\text{dis}}
-+
-\lambda_{\text{phys}}\mathcal{L}_{\text{phys}}
-+
-\lambda_{\text{CL}}\mathcal{L}_{\text{CL}}
-$$
-
-where each $\lambda$ controls the contribution of the corresponding objective.
+(Section 3.1), computed on clean-simulator trajectories only. The PID guidance term (Section 3.2) is not a loss — it is an arithmetic control law with fixed gains, applied only at inference time.
 
 ---
 
-## 6. Progressive Training Strategy
+## 6. Training and Deployment Strategy
 
-### Stage 1: World Model Pretraining
+### Training (once, offline)
 
-The first stage focuses on learning a strong base world model.
+Train the diffuser via $\mathcal{L}_{\text{diff}}$ on clean-simulator trajectories (Section 4).
 
-- Train on normal dynamics and single-parameter variation datasets.
-- Learn the underlying transition dynamics using the DiT architecture.
-- Learn a structured and disentangled latent representation.
-- Keep Hyper-LoRA disabled or initialized close to zero so that the base dynamics model can be learned without strong conditional perturbations.
+### Gain Tuning (not weight training)
 
-### Stage 2: Hyper-LoRA Fine-Tuning
+The only thing tuned after the diffuser is trained is the gain set $\{K_p, K_i, K_d, w, \gamma\}$ (Section 3.2) — never gradient descent on a network. This is a two-stage procedure, both stages classical:
 
-The second stage introduces language-conditioned dynamics manipulation.
+1. **Classical auto-tuning on the clean simulator (no disruption information used at all).** Run Ziegler–Nichols or relay-feedback (Åström–Hägglund) auto-tuning per state dimension on the same clean simulator the diffuser was trained on, to get an initial diagonal $K_p, K_i, K_d$. This step characterizes only how twitchy/damped the *nominal* system is — it needs no access to Robust-Gymnasium at all.
+2. **A small held-out validation sweep to refine.** Using a set of Robust-Gymnasium disruption configurations disjoint from the final evaluation sweep (Section 8), refine step 1's gains and set $w, \gamma$ (which classical PID tuning methods don't cover, since they are specific to how the PID term is injected into the diffusion sampler) via a small grid/random search.
 
-- Train on diverse physical parameter configurations.
-- Associate each physical configuration with natural-language descriptions.
-- Enable Hyper-LoRA to generate conditional LoRA updates.
-- Introduce the auxiliary physical parameter prediction loss.
-- Strengthen semantic alignment between text descriptions and latent dynamics representations using contrastive learning.
+**This tuning procedure must itself stay cheap.** If finding a working gain set turns out to require extensive manual iteration or a large validation sweep, that is a hidden cost undermining the "training-free" claim, not a detail to gloss over — Section 8.6 explicitly measures and reports how much tuning effort was actually needed, not just best-case post-tuning performance.
 
-This two-stage strategy separates **learning general physical dynamics** from **learning controllable language-conditioned dynamics adaptation**.
+### Deployment
+
+Run the loop in Section 3.3. No further training or fine-tuning ever occurs.
 
 ---
 
-## 7. Latent Disentanglement and Text-Latent Alignment
+## 7. Action Space
 
-### Physical Parameter Prediction Head
+Verified against `Gymnasium-Robotics/gymnasium_robotics/envs/fetch/fetch_env.py`: the action is $a \in \mathbb{R}^4 = (dx, dy, dz, \text{gripper\_ctrl})$, a **Cartesian mocap displacement** for the gripper plus a gripper open/close control — applied via a MuJoCo mocap weld constraint (`mocap_set_action`), not joint torques. The gripper's orientation is set once to a fixed constant quaternion (`gripper_rotation = [1, 0, 1, 0]`) and is **never** part of the action — orientation is not commanded at all in these four tasks.
 
-An MLP prediction head is attached to selected latent dimensions to predict physical parameters directly.
+This resolves, for this scope, a question earlier iterations of the project (Section 10) had to special-case generically (does the reference come from the action directly, or does it need a model): here the action **is already** a desired Cartesian displacement of exactly the quantity Section 3.2 tracks (`grip_pos`), so the diffuser's predicted $\hat q_{t+1}$ and the executed action are two views of the same intended reference, and the tracking-error mechanism applies with no torque-vs-position special-casing needed.
 
-This provides an explicit supervision signal that encourages specific latent components to encode meaningful physical factors.
-
-### Information-Theoretic Disentanglement
-
-We introduce information-theoretic regularization to minimize unwanted statistical dependencies between latent factors.
-
-The goal is to obtain a representation in which changes in one physical parameter have minimal influence on unrelated latent factors.
-
-For example:
-
-$$
-z_{\text{friction}}
-\perp
-z_{\text{mass}}
-\perp
-z_{\text{stiffness}}
-$$
-
-ideally representing approximately independent physical factors.
-
-### Text-Latent Contrastive Learning
-
-Text embeddings and physical latent representations are mapped into a shared semantic space.
-
-Matching pairs such as:
-
-> "high joint friction"
-
-and
-
-> a latent representation generated under high joint friction
-
-are encouraged to have high similarity, while representations corresponding to different physical conditions are pushed apart.
-
-### Hyper-LoRA Conditional Learning
-
-Hyper-LoRA provides the explicit connection between language and dynamics:
-
-$$
-\text{text}
-\rightarrow
-\text{semantic embedding}
-\rightarrow
-\text{Hyper-LoRA}
-\rightarrow
-\Delta W
-\rightarrow
-\text{modified dynamics}
-$$
-
-This formulation allows natural-language prompts to directly control the dynamics represented by the world model.
+**Contact-rich tasks remain the hardest case.** `FetchPush`, `FetchSlide`, and `FetchPickAndPlace` (`has_object=True`) involve gripper-object contact; task-relevant parameters (object mass, object-specific friction) are unobservable until contact begins, and contact transitions are locally non-smooth. `FetchReach` (`has_object=False`) has no contact at all and is expected to be the easiest case. A fixed-gain PID reacting to post-contact tracking error is, if anything, a more honest fit for the contact-rich tasks than trying to model or estimate contact-specific parameters in advance (no model to be wrong about), but Section 8 evaluates this explicitly, per task, rather than assuming it works.
 
 ---
 
 ## 8. Evaluation
 
-### 8.1 Absolute Reconstruction and Prediction Accuracy
+### 8.1 Diffuser Prediction Accuracy (Clean Environment)
 
-#### Reconstruction Error
+Sanity check only: reconstruction/future-prediction error of $\hat q_{1:H}$ against ground truth, in the clean simulator the diffuser was trained on. This should be low by construction; it is not a robustness claim.
 
-We measure the difference between the original observations and reconstructed observations using:
+### 8.2 Policy Robustness Under Disruption
 
-- Mean Absolute Error (MAE)
-- Mean Squared Error (MSE)
+Deploy inside Robust-Gymnasium, sweeping `robust_type`/`noise_factor`/`noise_type`/magnitude (Section 4's evaluation-only sweep configs), and compare:
 
-#### Future Prediction Error
+1. **Unguided diffuser** ($u_{\text{PID}} \equiv 0$) — isolates how much the PID term itself contributes, versus the diffuser's own clean-trained competence.
+2. **PID-guided diffuser (proposed)**.
+3. **Model-free domain-randomization baseline** — expensive upper reference, not something WOLF needs to beat.
+4. **Every earlier design from Section 10** (as compute allows) — quantifies what, if anything, was lost by discarding each one, and at what compute savings.
 
-Given an initial observation-action sequence, the world model predicts the next $K$ steps. The predicted trajectory is compared against the ground-truth trajectory using MAE and MSE.
+### 8.3 Generalization Capability (Sim2Real Proxy)
 
-Accurate simulation and prediction are fundamental requirements for reliable model-based robotic control, particularly in precision manipulation settings.
+Within each of the four Fetch tasks: interpolation/extrapolation on disruption magnitude, and combined disruptions (e.g. reduced grasp force **and** increased object mass simultaneously) — specifically testing whether reactive, model-free PID correction degrades gracefully outside the gains' tuning range, since (Section 3.4) it makes no claim to generalize via a learned or estimated model. ("Unseen tasks" generalization is out of scope given the fixed four-task scope, Section 1.)
 
----
+### 8.4 Structural-Mismatch Stress Test
 
-### 8.2 Latent Space Manipulation / Steering
+Deliberately introduce a disruption **outside** the parametric family any earlier white-box attempt would have assumed (Section 10) — e.g., a discontinuous/non-Coulomb contact response, an unmodeled joint coupling — and check that PID guidance degrades gracefully rather than failing silently. This is the honest boundary-of-applicability test: PID guidance is not scoped to parametric disruptions the way a learned-latent or physics-parameter approach would be, since it never assumes a model of the disruption at all — this test verifies that claim empirically rather than by assumption.
 
-We directly manipulate latent representations associated with specific physical parameters.
+### 8.5 Per-Task Breakdown
 
-For example, a latent representation corresponding to joint friction can be shifted toward a higher-friction configuration.
+Report 8.2–8.4 separately for each of the four tasks, not as one pooled number — per Section 7, `FetchReach` (no contact) is expected to be the easiest, and `FetchPush`/`FetchSlide`/`FetchPickAndPlace` (contact-rich, `has_object=True`) progressively harder as grasp/contact precision matters more.
 
-The resulting trajectory generated by the world model is then compared with a ground-truth simulation in which the corresponding physical parameter is explicitly modified.
+### 8.6 Gain Sensitivity, Term Ablation, and Real-Time Feasibility
 
-Evaluation includes:
-
-- Trajectory MAE / MSE
-- Joint-level state error
-- End-effector position error
-- Velocity and acceleration error
-- Qualitative trajectory visualization
-
-This experiment directly evaluates whether the learned latent representation provides **accurate and controllable physical parameter manipulation**.
-
----
-
-### 8.3 Generalization Capability
-
-We evaluate generalization to physical configurations that are not observed during training.
-
-#### Interpolation
-
-Evaluate unseen parameter values within the training range.
-
-For example:
-
-$$
-\text{train: } \{0.5, 1.0, 2.0\}
-$$
-
-$$
-\text{test: } \{0.75, 1.5\}
-$$
-
-#### Extrapolation
-
-Evaluate parameter values outside the training range.
-
-This measures whether the model learns a meaningful representation of physical dynamics rather than simply memorizing individual configurations.
-
-We also evaluate transfer to **unseen tasks** and potentially unseen combinations of physical parameters.
-
----
-
-### 8.4 Robustness
-
-The robustness of the world model is evaluated under perturbed inputs.
-
-Experimental conditions include:
-
-- Observation noise
-- Action noise
-- Sensor perturbations
-- External disturbances
-- Partial observation corruption
-
-We measure prediction stability and degradation in trajectory accuracy under increasing levels of perturbation.
-
----
-
-### 8.5 Latent Space PCA Analysis
-
-Principal Component Analysis (PCA) is applied to latent state representations collected under different physical parameter configurations.
-
-We analyze the relationship between principal components and physical parameters to qualitatively assess whether different physical factors form separable structures in the latent space.
-
-Example visualizations include:
-
-- PCA colored by friction coefficient
-- PCA colored by joint stiffness
-- PCA colored by mass
-- PCA under multiple simultaneous parameter changes
-
-A well-disentangled representation is expected to exhibit structured variation along directions associated with individual physical factors.
+- **P vs. PD vs. full PID ablation.** Section 3.2 deliberately leaves which terms are necessary as an open question — do not assume PID is the right default. Compare P-only, PD, and full PID under the same evaluation sweep (Section 8.2) per task; report whether $K_i$'s persistent-bias correction or $K_d$'s oscillation damping is actually earning its keep (and its windup/noise cost) for each task, rather than including all three by default.
+- **Tuning-cost measurement.** Report how much effort Section 6's two-stage tuning actually took to reach a working gain set (e.g. number of auto-tuning/validation-sweep iterations, whether Stage 1 alone sufficed or Stage 2 refinement was necessary) — not just the best-case performance after tuning. A gain set that is difficult or unstable to find is a real cost this method must be charged for.
+- **Gain sensitivity surface.** Sweep $\{K_p, K_i, K_d, w, \gamma\}$ and report the stability/performance surface — including deliberately mis-tuned gains, to characterize the failure mode (oscillation vs. sluggishness) rather than only reporting best-case numbers.
+- **Real-time feasibility.** One diffuser sampling call per control step (no branching, no external rollout), so cost is bounded by the diffuser's own (few-step/distilled) sampling latency alone — report this directly against the task's required control rate.
 
 ---
 
 ## 9. Expected Results and Significance
 
-WOLF aims to establish a new paradigm for **language-driven manipulation of robot dynamics in learned world models**.
+WOLF aims to show that most of the sim2real robustness earlier, far more complex designs (Section 10) pursued is obtainable from a single diffusion trajectory model trained purely on clean data, corrected at test time by a classical feedback law that never models the disruption at all.
 
-The expected outcomes are:
+Expected outcomes:
 
-- **Intuitive physical dynamics control:** Users can modify robot physical properties through natural-language instructions.
-- **Controllable fault simulation:** Diverse physical failure modes can be generated without retraining the entire world model.
-- **Disentangled physical representations:** Physical factors such as friction, mass, and stiffness are represented in a structured latent space.
-- **Language-dynamics alignment:** Natural-language descriptions are semantically aligned with the corresponding physical dynamics.
-- **Fault diagnosis:** The learned latent representation can provide useful information for identifying underlying physical faults.
-- **Fault-tolerant policy adaptation:** Simulated fault conditions can be used to develop and evaluate policies that remain effective under altered robot dynamics.
-- **Efficient model adaptation:** Hyper-LoRA enables parameter-efficient modification of the world model instead of requiring full-model fine-tuning.
+- **A minimal training pipeline**: one model, one loss, one dataset source (clean trajectories only).
+- **A minimal, fully classical test-time mechanism**: PID gains, not learned networks, provide the robustness.
+- **Robustness without a disruption model**: verified via the structural-mismatch stress test (8.4), which no earlier (white-box or black-box) design in this project's history could pass by construction.
+- **An explicit, honest scope**: Section 8.5's stratification and 8.4's stress test are meant to show *where this breaks down*, not just where it works.
 
-Ultimately, WOLF aims to bridge **world models, diffusion transformers, disentangled representation learning, parameter-efficient adaptation, and language-conditioned robotic control**, providing a flexible foundation for simulation-based robot fault diagnosis and fault-tolerant control.
+---
+
+## 10. Relation to Prior Work
+
+### Direct precedents for the final design
+
+- **[Diffuser](https://arxiv.org/abs/2205.09991)** (Janner et al., 2022): joint state-action trajectory diffusion — Section 3.1's architecture.
+- **[Diffusion Policy](https://arxiv.org/abs/2303.04137)** (Chi et al., RSS 2023): action-only diffusion conditioned on observation. WOLF considered this first (it is simpler) and moved to Diffuser's joint modeling specifically because action-only diffusion has no free byproduct prediction of the resulting state, which the tracking-error mechanism (Section 3.2) needs.
+- **Score-based diffusion SDEs and classifier/reward guidance** (Song et al., 2021; Dhariwal & Nichol, 2021): the mathematical framework Section 3.2's PID drift term is expressed in.
+- **Classical PID / feedback control theory**: not attributable to a single paper — foundational control theory, and the actual source of whatever robustness this method has.
+
+### Design paths explored and abandoned in this project
+
+In order, each replaced by the next for a specific, identified reason:
+
+1. **Language-conditioned Hyper-LoRA world model** (original project scope): a DiT world model whose dynamics were controlled via natural-language-conditioned LoRA updates, for fault diagnosis. Abandoned when the project's goal shifted from *diagnosing* faults to *surviving* them (sim2real robustness), at which point language conditioning was no longer load-bearing.
+2. **Robust-MDP imagination** (branched/adversarial world-model rollouts, CVaR aggregation, a learned latent safety barrier): trained a policy via minimax imagination inside a learned world model. Abandoned for requiring joint adversary/critic/barrier training with known minimax instability, for a benefit later shown to be obtainable without any of it.
+3. **MPPI test-time search**: a frozen world model scored many sampled candidate action sequences per control step. Abandoned for $O(K \times H)$ per-step cost incompatible with real-time control.
+4. **Feedback-linearization via a learned WAM Jacobian**: single-step correction using a world model's local action-Jacobian. Abandoned because it required maintaining a full generative world model (and a few-step/distilled sampling path) purely to compute a local derivative.
+5. **Context-conditioned critic (DynaGuide-style) guidance**: dropped the generative world model in favor of a Q-function over macro-actions, conditioned on an inferred dynamics-context embedding. Abandoned because it still required an offline-trained, disruption-swept critic — not truly training-free, and still failed outside its training distribution.
+6. **Physics-prior online system identification**: replaced the learned critic with known rigid-body equations and recursive-least-squares parameter estimation. Genuinely training-free, but abandoned as the *only* mechanism because it is fundamentally blind to any disruption outside the assumed parametric family (structural mismatch) — see Section 8.4.
+7. **PID-guided Diffuser (final)**: replaces disruption *identification* (learned or analytical) with disruption-agnostic *reaction* to observed tracking error, closing the gap this whole sequence of designs was trying to close, without needing to know what "the gap" actually is.
+
+This is a synthesis of established techniques (Diffuser, score-based guidance, classical PID control) combined in a way not found in the literature surveyed so far — using a classical feedback law as the guidance signal for a generative trajectory-diffusion planner, specifically to avoid ever needing a model of the sim2real gap. A full literature review (adaptive control, guided-diffusion planning, sim2real system identification) is still needed before claiming this combination is novel in a paper draft.
+
+---
+
+## Appendix A: Rotation-Aware Guidance (Inactive Extension, Not Used for Fetch)
+
+None of the four Fetch tasks require this — `q` has no rotational degree of freedom (Section 3.1/7). This appendix exists so that extending scope to a task where it *does* matter (e.g. a free-body root orientation, or a Fetch variant whose goal includes gripper/object orientation) has a documented, worked-out starting point, rather than requiring this derivation to be redone.
+
+### The General Principle
+
+A guidance term is added directly to the score/noise prediction:
+
+$$
+\tilde\epsilon_\theta = \epsilon_\theta - \sqrt{1-\bar\alpha_\tau}\; w\, \Gamma \odot (\text{guidance term})
+$$
+
+For this addition to be meaningful, **the guidance term must live in exactly the same coordinate space $\epsilon_\theta$ does.** For Euclidean state dimensions (Fetch's `grip_pos`, `gripper_state`), the natural space to compute a tracking error in and the ambient space $\epsilon_\theta$ occupies are the same $\mathbb{R}^n$, so this is automatically satisfied — which is *why* Section 3.2 never had to discuss it. It stops being automatic the moment a state dimension lives on a curved manifold rather than a flat vector space.
+
+### Why Rotations Break the Automatic Case
+
+A diffusion model does not know or respect manifold structure: whatever numbers represent a rotation (e.g. a unit quaternion $(w,x,y,z)$) are treated by $\epsilon_\theta$ as four arbitrary flat coordinates, noised and denoised exactly like any other dimension, with no built-in awareness of the unit-norm constraint. Plain subtraction of two quaternions is consequently not a meaningful "rotation error" ($q$ and $-q$ represent the identical rotation but subtract to a large nonzero vector), and naively guiding the ambient quaternion coordinates directly can push samples off the valid (unit-norm) manifold entirely — into a region the diffuser, trained only on valid rotations, has no idea how to interpret.
+
+### Method 1: The Two-Step Fix (Manual)
+
+**1. Compute the error in the rotation's natural (tangent) space, not the ambient one.** $SO(3)$ is a curved 3-dimensional manifold; at any point, its tangent space is a genuine flat 3-dimensional vector space (matching rotation's 3 true degrees of freedom — 2 for axis direction, 1 for angle), obtained via the Lie-group logarithm map:
+
+$$
+e^R(t) = \text{Log}\big(\hat R_t\, (R_t^{\text{real}})^{-1}\big) \in \mathbb{R}^3
+$$
+
+Ordinary PID arithmetic is valid here, exactly as in Section 3.2:
+
+$$
+u^R_{\text{PID}}(t) = K_p^R\, e^R(t) + K_i^R \sum_{s\le t} e^R(s)\,\Delta t + K_d^R\, \dot e^R(t) \in \mathbb{R}^3
+$$
+
+**2. Push the correction back into the ambient coordinates $\epsilon_\theta$ actually uses.** If the rotation is represented as a quaternion, this uses the standard quaternion-kinematics identity $\dot q = \tfrac12 q \otimes \omega$:
+
+$$
+\delta(\hat q_{t+k}) = \frac{1}{2}\,\hat q_{t+k} \otimes \begin{pmatrix}0 \\ u^R_{\text{PID}}(t)\end{pmatrix} \in \mathbb{R}^4
+$$
+
+which is what actually gets subtracted from $\epsilon_\theta$'s rotation-slice, analogous to Section 3.2's "Discrete, Implementable Form." **Renormalize** $\hat q_{t+k} \leftarrow \hat q_{t+k} / \|\hat q_{t+k}\|$ after each guided step — the guarantee that this stays on the manifold is not automatic (previous paragraph), so it is enforced explicitly rather than assumed.
+
+### Method 2: A Scalar Energy, Differentiated by Autograd
+
+Classifier guidance (Section 2) never has to worry about "matching spaces" at all: for any scalar function $f: \mathbb{R}^n \to \mathbb{R}$, $\nabla f$ lives in exactly the same $\mathbb{R}^n$ as its input, by the definition of a gradient — regardless of what spaces $f$ passes through internally. Method 1 side-steps this because it is *hand-derived*, not autodiff'd: the position-error case never needed to think about it because the gradient of a quadratic Euclidean cost trivially lands back in the same space by construction, and Method 1's rotation error was computed the same "by hand" way, in the *wrong* (tangent) space, requiring the manual push-forward to correct for it.
+
+The alternative is to never leave autodiff's hands: define a single scalar geodesic-distance energy directly as a function of $x_\tau$'s ambient (quaternion) slice,
+
+$$
+\mathcal{E}(x_\tau) = \frac{1}{2}\Big\| \text{Log}\big(R(\hat q_{t+k})\,(R_t^{\text{real}})^{-1}\big) \Big\|^2
+$$
+
+where $R(\cdot)$ (quaternion $\to$ rotation matrix) is itself differentiable, and let backpropagation produce the guidance term:
+
+$$
+\text{guidance} = -\nabla_{x_\tau} \mathcal{E}(x_\tau)
+$$
+
+The chain rule automatically returns this to $x_\tau$'s ambient space — no hand-derived push-forward formula needed. Renormalization is still required afterward (an energy's gradient tells you a descent *direction*, not that the unit-norm constraint holds).
+
+### Method Ablation
+
+Which method is actually better is not assumed — `src/evaluation/eval_rotation_guidance_ablation.py` runs a three-way comparison (Method 1, Method 2, and a no-guidance baseline) on tracking accuracy, off-manifold drift before renormalization, and per-step wall-clock cost (Method 2 pays for an extra backward pass through $R(\cdot)$ and the log-map; Method 1 does not). Like the rest of this appendix, this evaluation is inactive until scope includes a task with a rotational state dimension — `src/correction/rotation_guidance.py` implements both methods behind a shared `RotationGuidanceMethod` dispatch so the comparison is ready to run rather than needing to be designed later.
+
+### Why Not Just Implement This Properly (Riemannian Diffusion) Now
+
+A more principled fix exists in the literature: define the diffusion process *itself* on $SO(3)$ — using a manifold-respecting noise distribution (IGSO(3)) and geodesic-based forward/reverse steps — rather than patching guidance on top of an otherwise manifold-agnostic model. See [Riemannian Score-Based Generative Modelling](https://arxiv.org/abs/2202.02763) (De Bortoli et al., NeurIPS 2022) and [Denoising Diffusion Probabilistic Models on SO(3) for Rotational Alignment](https://openreview.net/forum?id=BY88eBbkpe5) (Leach et al., ICLR 2022); IGSO(3) is used in production systems such as [RFdiffusion](https://github.com/baker-laboratory/rf_diffusion_all_atom/blob/main/igso3.py).
+
+This is deliberately **not** implemented now: no current task needs it (this whole appendix is inactive), and this project's own history (the "Design paths explored and abandoned" list above) is a record of prematurely building machinery ahead of demonstrated need and later removing it. If scope ever extends to a genuinely rotational task, Method 1 or Method 2 above (whichever the ablation favors) is the thing to try first; escalate to a full Riemannian diffusion process only if both prove insufficient in practice — not as a default.
