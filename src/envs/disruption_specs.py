@@ -33,6 +33,9 @@ class DisruptionSpec:
     noise_type: str = "gauss"                       # "gauss" | "uniform" | "shift" | "Non_stationary"
     overrides: dict[str, Any] = field(default_factory=dict)  # any other args.* field to override
     name: str | None = None                         # human-readable id, for dataset bookkeeping
+    make_kwargs: dict[str, Any] = field(default_factory=dict)  # kwargs forwarded to gym.make
+                                                                # e.g. {"torso_len": 0.3} for
+                                                                # HopperTransfer morphology perturb
 
 
 def build_robust_args(spec: DisruptionSpec):
@@ -77,12 +80,13 @@ def load_sweep(yaml_path: str) -> list[DisruptionSpec]:
     for entry in raw["sweep"]:
         specs.append(
             DisruptionSpec(
-                env_name=env_name,
+                env_name=entry.get("env_name", env_name),  # per-entry override allowed
                 robust_type=entry["robust_type"],
                 noise_factor=entry["noise_factor"],
                 noise_type=entry.get("noise_type", "gauss"),
                 overrides=entry.get("overrides", {}),
                 name=entry.get("name"),
+                make_kwargs=entry.get("make_kwargs", {}),
             )
         )
     return specs

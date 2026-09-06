@@ -1,28 +1,34 @@
 # src/ Structure
 
 Maps onto the final methodology in the top-level `README.md`: a single Diffuser-style
-model, trained only on clean Fetch trajectories, corrected at test time by classical
-PID feedback injected into its guided reverse SDE. Scope is exactly four tasks —
-`FetchReach`, `FetchPush`, `FetchSlide`, `FetchPickAndPlace` (README Section 1).
+model, trained only on clean trajectories, corrected at test time by classical
+PID feedback injected into its guided reverse SDE. Two task families run in parallel —
+Fetch (GoalEnv, primary validation) and MuJoCo Locomotion (flat obs, non-goal-conditioned).
 
 | Path | README section | Status |
 |---|---|---|
 | `envs/nominal_env.py` | 1 (Scope), 3.2 | implemented |
 | `envs/robust_env.py`, `envs/disruption_specs.py` | 4 ("Evaluation Only"), 8 | implemented |
 | `expert_policy/train_sac_her.py` | 4 ("Collection: ... SAC+HER") | implemented (SB3 wiring) |
+| `expert_policy/train_sac_locomotion.py` | 4 (Locomotion expert policy) | implemented (no HER, return-based eval) |
 | `data_collection/collect_diffuser_dataset.py`, `writer.py` | 4 | implemented |
+| `data_collection/collect_locomotion_dataset.py` | 4 (Locomotion collection) | implemented (reward_threshold filter) |
 | `diffuser/modules/trajectory_diffusion.py` | 3.1 | skeleton |
 | `diffuser/modules/noise_schedule.py` | 2 (SDE background) | implemented |
 | `diffuser/train_diffuser.py` | 5 | skeleton |
 | `correction/pid.py` | 3.2 (PID law) | implemented |
 | `correction/guided_sampler.py` | 3.2 (Discrete, Implementable Form) | skeleton (ancestral loop body) |
 | `correction/controller.py` | 3.3 | skeleton (`_encode`) |
-| `correction/rotation_guidance.py` | Appendix A (Method 1 & 2) | **inactive extension** — not imported by anything; no Fetch task needs it |
+| `correction/rotation_guidance.py` | Appendix A (Method 1 & 2) | **inactive extension** — not imported by anything; no Fetch or Locomotion task needs it |
 | `evaluation/eval_rotation_guidance_ablation.py` | Appendix A ("Method Ablation") | **inactive extension** — 3-way comparison, ready but nothing to run it on yet |
 | `tuning/ziegler_nichols.py` | 6 (Stage 1) | skeleton (`relay_feedback_tune`) |
 | `tuning/validation_sweep.py` | 6 (Stage 2) | skeleton |
 | `evaluation/eval_*.py` | 8.1-8.6 | skeleton |
-| `configs/` | 4, 6 | example YAML provided |
+| `configs/disruption_sweeps/fetch_*.yaml` | 4, 6 | Fetch evaluation sweep configs |
+| `configs/disruption_sweeps/hopper_walk.yaml` | 4, 6 | Hopper: action/state noise + morphology (HopperTransfer-v5) |
+| `configs/disruption_sweeps/half_cheetah.yaml` | 4, 6 | HalfCheetah: action/state noise |
+| `configs/disruption_sweeps/walker_walk.yaml` | 4, 6 | Walker2d: action/state noise + morphology (Walker2dTransfer-v5) |
+| `configs/disruption_sweeps/ant_walk.yaml` | 4, 6 | Ant: action/state noise + gravity/wind (AntTransfer-v5) |
 | `tools/` | (not part of the method) | pre-existing MuJoCo XML/render utilities |
 
 ## What "skeleton" vs "implemented" means
@@ -36,6 +42,8 @@ relay-feedback experiment).
 
 ## Suggested implementation order
 
+### Fetch path (primary validation)
+
 1. `expert_policy/train_sac_her.py` — run as-is (off-the-shelf SB3+HER) to get a
    converged policy per task. No blockers, can start immediately.
 2. `data_collection/collect_diffuser_dataset.py` — run once (1) is done, per task.
@@ -45,6 +53,17 @@ relay-feedback experiment).
    needs (3).
 5. `tuning/` — needs (4) to have something to tune.
 6. `evaluation/` — needs (5) (tuned gains) for anything beyond 8.1.
+
+### Locomotion path (parallel, non-goal-conditioned)
+
+1. `expert_policy/train_sac_locomotion.py` — SAC without HER; flat obs; runs in
+   parallel with the Fetch path. Use `scripts/<task>/train.sh`.
+2. `data_collection/collect_locomotion_dataset.py` — filter by reward_threshold instead
+   of is_success. Use `scripts/<task>/collect.sh`.
+3. `diffuser/train_diffuser.py` — same network, z = flat obs, horizon=32. Use
+   `scripts/<task>/train_diffuser.sh`.
+4. `evaluation/` — disruption sweep with locomotion YAMLs. Use
+   `scripts/<task>/test_diffuser.sh <guidance_w>`.
 
 ## Key structural facts carried over from the README (do not re-derive)
 
@@ -81,3 +100,11 @@ relay-feedback experiment).
 - `correction/rotation_guidance.py` is a deliberately unimported stub (README Appendix
   A). Wire it in only if a future task's `q` gains a genuine `SO(3)`/quaternion
   dimension — don't import it "just in case."
+- Locomotion `q` is Euclidean-only (qpos joints), so Mode A ≡ Mode B for these tasks;
+  no SO(3) handling is needed anywhere in the guidance pipeline.
+- Locomotion uses `sac_final.pt` / `sac_best.pt` (return-based) rather than
+  `sac_her_final.pt` / `sac_best.pt` (success-rate-based) that Fetch uses. Both name
+  the best checkpoint `sac_best.pt`; only the final checkpoint naming differs.
+- `HopperTransfer-v5` and `Walker2dTransfer-v5` accept `torso_len`/`foot_len` kwargs;
+  `AntTransfer-v5` accepts `gravity`/`wind`. These are passed via
+  `DisruptionSpec.make_kwargs` in the sweep YAMLs.

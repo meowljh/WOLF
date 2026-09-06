@@ -1,2 +1,27 @@
-.venv/*
+# Virtual environments
+.venv/
+
+# Python cache
 *.pyc
+__pycache__/
+*.egg-info/
+.eggs/
+
+# GitLab repo mirror directory (local only — not pushed to GitHub)
+gitlab/
+gitlab.*
+
+# Robust-Gymnasium: cloned as a separate git repo, not tracked here.
+# It is committed directly (without .git) in the internal GitLab repo.
+Robust-Gymnasium/
+
+# Artifacts: checkpoints, datasets, evaluation outputs
+# These live on NAS (/nas/wolf) on the AI platform, not in the repo.
+artifacts/
+
+# Runtime outputs (not source)
+logs/
+
+# Editor / OS
+.DS_Store
+*.swp

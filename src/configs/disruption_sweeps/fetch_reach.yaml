@@ -1,0 +1,43 @@
+# Disruption sweep for FetchReach evaluation (WOLF README Section 8).
+#
+# robust-gymnasium Fetch (robot_env.py) only applies perturbation correctly for
+# noise_factor="action": a fresh Gaussian sample is added to the executed action
+# at every step via random.gauss(noise_mu, noise_sigma).
+#
+# noise_factor="state" only perturbs obs["achieved_goal"] but robot_env.step()
+# returns obs["observation"] (flat ndarray), so the noise never reaches the agent.
+# noise_factor="dynamics" has no implementation in robot_env.py for Fetch.
+#
+# Therefore this sweep focuses exclusively on action noise, which is:
+#   (a) the one axis robust-gymnasium actually supports for Fetch, and
+#   (b) the most direct test of guidance benefit — corrupted actions diverge from
+#       the planned trajectory; Euclidean guidance steers denoising back toward goal.
+#
+# σ units: Gaussian std in action space (actions clipped to [-1, 1] after noise).
+# σ=0.05 ≈ 5% of range (subtle); σ=0.50 ≈ most actions are unusable without correction.
+env_name: FetchReach-v3
+
+sweep:
+  - name: action_s005
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: action_s010
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: action_s020
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: action_s050
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}

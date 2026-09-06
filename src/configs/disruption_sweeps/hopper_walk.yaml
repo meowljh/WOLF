@@ -1,0 +1,146 @@
+# Disruption sweep for Hopper evaluation (WOLF locomotion pipeline).
+#
+# Robust-Gymnasium's Hopper-v4 (MuJoCo) correctly applies action and state noise
+# via its step() function (flat ndarray obs → noise directly on obs or action).
+#
+# Morphology perturbation uses HopperTransfer-v5, which modifies the robot's
+# physical structure (torso_len, foot_len) by regenerating the MuJoCo XML at
+# instantiation. These parameters are passed via DisruptionSpec.make_kwargs and
+# forwarded to robust_gym.make().
+#
+# σ units (action/state): Gaussian std over the respective space.
+# morphology: torso_len ± 30 % and foot_len ± 30 % from defaults (0.2, 0.195).
+env_name: Hopper-v4
+
+sweep:
+  # ── Action noise ──────────────────────────────────────────────────────────
+  - name: action_s005
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: action_s010
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: action_s020
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: action_s050
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── State noise ───────────────────────────────────────────────────────────
+  - name: state_s005
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: state_s010
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: state_s020
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: state_s050
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── Morphology (HopperTransfer-v5) ────────────────────────────────────────
+  # Short torso (−30%): lower CoM → easier balance but less forward momentum
+  - name: morph_torso_short
+    env_name: HopperTransfer-v5
+    robust_type: action    # use action channel; morphology is in make_kwargs
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.14}
+
+  # Long torso (+30%): higher CoM → harder balance
+  - name: morph_torso_long
+    env_name: HopperTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.26}
+
+  # Short foot (−30%): less grip area → unstable landing
+  - name: morph_foot_short
+    env_name: HopperTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {foot_len: 0.137}
+
+  # Long foot (+30%): wider base → more stable but different dynamics
+  - name: morph_foot_long
+    env_name: HopperTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {foot_len: 0.254}
+
+  # Combined: short torso + short foot (hardest transfer)
+  - name: morph_compact
+    env_name: HopperTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.14, foot_len: 0.137}
+
+  # Combined: long torso + long foot
+  - name: morph_elongated
+    env_name: HopperTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.26, foot_len: 0.254}
+
+  # ── Dynamics noise (physics parameter perturbation) ───────────────────────
+  # Tests whether guidance compensates when the physics itself changes
+  # (gravity, friction, damping — robust_gymnasium dynamics channel).
+  - name: dynamics_s005
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: dynamics_s010
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: dynamics_s020
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: dynamics_s050
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}

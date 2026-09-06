@@ -1,0 +1,18 @@
+# Diffuser config for Fetch tasks (FetchPush, FetchPickAndPlace, FetchSlide).
+#
+# horizon=8: Fetch experts solve tasks in ~8-15 steps; using H=8 ensures
+# every collected episode (break-at-success) contributes at least one
+# training window and avoids post-goal contamination of the z distribution.
+horizon: 8
+hidden_dim: 256
+depth: 4
+num_heads: 4
+n_obs_tokens: 1
+num_diffusion_timesteps: 1000
+noise_schedule: cosine
+condition_on_success: false
+
+prediction_type: x0
+
+loss_weights:
+  diffusion: 1.0

@@ -6,20 +6,33 @@
 
 ### Scope
 
-WOLF targets exactly four tasks: [Gymnasium-Robotics](https://github.com/Farama-Foundation/Gymnasium-Robotics) **Fetch** — `FetchReach`, `FetchPush`, `FetchSlide`, `FetchPickAndPlace`. All four share one base environment (`fetch_env.py`) and differ only in reward/task setup and whether an object is present (`has_object`), which keeps the architecture, data collection, and evaluation infrastructure identical across all four — only the task-specific reward/success criterion changes. Locomotion tasks (Ant, Hopper, HalfCheetah, Walker2d) discussed in earlier iterations of this project (Section 10) are out of scope; where earlier design notes assumed a locomotion-style free-body/joint-angle state, this document has been revised to reflect Fetch's actual state and action structure instead (Section 3.2, Section 7).
+WOLF targets four task families, validated in the order listed below. Each family uses the same core architecture — a Diffuser-style joint state-action trajectory model with PID guidance — but extends it with manifold-aware error computation where the task's state space is non-Euclidean (Section 3.2).
+
+| Family | Tasks | q structure | Research phase |
+|---|---|---|---|
+| **Fetch** | FetchReach, FetchPush, FetchSlide, FetchPickAndPlace | Euclidean ℝ⁵ | **Primary validation** |
+| **MuJoCo Locomotion** | Hopper, HalfCheetah, Walker2d, Ant | Euclidean ℝ⁵⁻¹³ (qpos) | Parallel to Fetch — no goal conditioning |
+| **Shadow Dexterous Hand** | HandManipulateBlock/Egg/Pen, HandReach | ℝ²⁴ joints + ℝ³ pos + SO(3) | After Fetch confirms the mechanism |
+| **Adroit Hand** | AdroitHandPen, Door, Hammer, Relocate | ℝ³⁰ (mostly Euclidean) | After Fetch confirms the mechanism |
+| **Franka Kitchen** | FrankaKitchen | ℝ²⁶ + SO(3) kettle | After Fetch confirms the mechanism |
+
+**Validation sequence:** Fetch is the primary proof-of-concept. The mechanism (offline diffuser + PID guidance at test time) must demonstrably improve robustness under Robust-Gymnasium disruptions on Fetch before investing compute in the larger-state, dexterous tasks. Locomotion tasks run in parallel: they are non-goal-conditioned (z = flat obs only) and test guidance as a learned motion prior / stabiliser under distribution shift rather than a goal-tracking corrector. Morphology perturbation via `HopperTransfer-v5`, `Walker2dTransfer-v5`, and `AntTransfer-v5` serves as a sim2real proxy.
+
+All task-specific dimensions, manifolds, and storage paths are defined in `src/envs/task_specs.py` (a single source of truth).
 
 ### Objective
 
-WOLF trains a **single** component: a [Diffuser](https://arxiv.org/abs/2205.09991)-style diffusion model that jointly generates a **state-and-action trajectory** $(\hat q_{t+1}, a_t, \hat q_{t+2}, a_{t+1}, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the current real state. It is trained **only** on trajectories from a clean, undisturbed simulator — it never sees a single perturbed dynamics configuration during training.
+WOLF trains a **single** component per task: a [Diffuser](https://arxiv.org/abs/2205.09991)-style diffusion model that jointly generates a **state-and-action trajectory** $(\hat q_{t+1}, a_t, \hat q_{t+2}, a_{t+1}, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the current real state. It is trained **only** on trajectories from a clean, undisturbed simulator.
 
-At deployment, this diffuser's weights are never updated. Robustness comes entirely from **how it is sampled**. Because the diffuser predicts states as well as actions, every time it plans it also predicts, for free, what it expects to happen next — no separate world model, critic, or physics simulator is needed to obtain this reference. At each control step, the discrepancy between that prediction and what is actually measured by the robot's own sensors is fed back as a classical **PID control law**, injected directly as an additive drift term in the diffusion model's reverse SDE (the same mathematical slot classifier/reward guidance normally occupies). This closes the loop between "the sim2real gap" and "the correction applied" without ever identifying, modeling, or learning what the disruption actually is.
+At deployment, the diffuser's weights are never updated. Robustness comes entirely from **how it is sampled**. At each control step, the discrepancy between the diffuser's own state prediction and what sensors actually report is fed back as a classical **PID control law**, injected directly as an additive drift term in the diffusion model's reverse SDE. For tasks with non-Euclidean state components (SO(3) orientations), the error is computed in the appropriate Lie algebra and pushed forward to ambient coordinates before injection — this is the only change from the Euclidean-only design.
 
 ### Key Contributions
 
 1. **A single learned component.** No world model, no context encoder, no critic, no adversary, no online parameter estimator. The only thing ever trained is the diffuser, and only on clean data.
-2. **PID guidance as an SDE drift term.** We give a precise formulation of classical proportional-integral-derivative feedback as the guidance signal inside a score-based diffusion sampler, correctly separating the diffusion process's own internal (denoising) time axis from the real control-loop time axis the PID terms accumulate over.
-3. **No disruption model of any kind.** The correction never tries to identify *what* is disrupted (no learned latent, no estimated physical parameter). It only reacts to the *observed* mismatch between the diffuser's own nominal-trained expectation and real sensor measurement — which is well-defined and available regardless of what caused the mismatch.
-4. **Robust-Gymnasium is needed only for evaluation, not training.** Because no disruption-swept dataset is required anywhere in the pipeline, [Robust-Gymnasium](https://github.com/SafeRL-Lab/Robust-Gymnasium)'s disruptor is used exclusively to construct the test-time robustness benchmark (Section 8), not to build training data (Section 4 shrinks to "collect clean trajectories").
+2. **Two-level PID guidance as an SDE drift term.** Classical PID feedback operates at *two distinct time axes simultaneously*: (1) the real control-loop frequency, where prediction-vs-sensor error drives the target correction $u^*(t)$; and (2) the diffuser's internal denoising frequency $\tau: T \to 0$, where a second PID adapts the guidance strength at each denoising step based on Tweedie-predicted correction progress. The denoising-level derivative term naturally damps overshoot; the P term fades when the diffuser already heads in the right direction — without any additional learned component.
+3. **Manifold-aware guidance without Riemannian training.** For tasks with SO(3) state components, the PID error is computed via the SO(3) logarithmic map and pushed forward to ambient coordinates (quaternion kinematics) before subtraction from $\epsilon_\theta$. The diffuser itself is still a flat DDPM on $\mathbb{R}^n$ — manifold awareness enters only in the guidance computation, not in training.
+4. **No disruption model of any kind.** The correction never tries to identify *what* is disrupted. It only reacts to the *observed* mismatch between the diffuser's own prediction and real sensor measurement.
+5. **Robust-Gymnasium is needed only for evaluation, not training.** No disruption-swept dataset is required anywhere in the pipeline.
 
 ---
 
@@ -27,7 +40,7 @@ At deployment, this diffuser's weights are never updated. Robustness comes entir
 
 ### Diffuser: Planning by Joint State-Action Diffusion
 
-[Diffuser](https://arxiv.org/abs/2205.09991) (Janner et al., 2022) models an entire trajectory $\tau = (s_0, a_0, s_1, a_1, \dots, s_H, a_H)$ as a single object generated by a diffusion model, rather than diffusing actions alone conditioned on a separately-modeled observation (as in [Diffusion Policy](https://arxiv.org/abs/2303.04137), Chi et al., 2023 — a pattern WOLF considered and moved away from, Section 10). The consequence that matters for WOLF: because states are generated jointly with actions, a trained Diffuser-style model always produces its own prediction of what should happen next as a byproduct of planning, with no extra machinery required to obtain it.
+[Diffuser](https://arxiv.org/abs/2205.09991) (Janner et al., 2022) models an entire trajectory $\tau = (s_0, a_0, s_1, a_1, \dots, s_H, a_H)$ as a single object generated by a diffusion model. Because states are generated jointly with actions, a trained Diffuser-style model always produces its own prediction of what should happen next as a byproduct of planning — no extra machinery required.
 
 ### Score-Based Diffusion SDEs and Guidance
 
@@ -37,23 +50,21 @@ $$
 dx_\tau = \big[f(x_\tau,\tau) - g(\tau)^2 s_\theta(x_\tau,\tau)\big]\,d\tau + g(\tau)\,d\bar w_\tau, \qquad \tau: 1 \to 0
 $$
 
-where $s_\theta \approx \nabla_x \log p_\tau(x)$ is the learned score and $\tau$ is the model's own internal denoising-time axis (distinct from real, physical time). $g(\tau)$ is the SDE's diffusion coefficient — it is exactly the same noise schedule already used elsewhere in this project (e.g. a cosine schedule): for a Variance-Preserving/DDPM-style schedule, $f(x,\tau) = -\tfrac12\beta(\tau)x$ and $g(\tau) = \sqrt{\beta(\tau)}$. Classifier/reward guidance (Dhariwal & Nichol, 2021) adds an extra drift term built from the gradient of some external objective, without retraining $s_\theta$. WOLF's guidance term (Section 3.2) is built the same way, except the "external objective" is realized as a classical control law rather than a learned or hand-differentiated cost.
+where $s_\theta \approx \nabla_x \log p_\tau(x)$ is the learned score and $\tau$ is the model's internal denoising-time axis. Classifier/reward guidance (Dhariwal & Nichol, 2021) adds an extra drift term built from the gradient of some external objective. WOLF's guidance term (Section 3.2) is built the same way, except the "external objective" is realized as a classical control law rather than a learned or hand-differentiated cost.
 
-**$s_\theta$ is not a separate network from $\epsilon_\theta$.** WOLF's diffuser is trained with the standard noise-prediction loss (Section 3.1/5), which is mathematically equivalent to the score up to a fixed rescaling by the noise schedule's standard deviation $\sigma_\tau$:
+$s_\theta$ is not a separate network from $\epsilon_\theta$:
 
 $$
 s_\theta(x_\tau,\tau) = -\frac{\epsilon_\theta(x_\tau,\tau,z_t)}{\sigma_\tau}
 $$
 
-Every place this document writes $s_\theta$, it means "the already-defined $\epsilon_\theta$, rescaled" — no additional model is ever trained.
-
 ### Classical Feedback (PID) Control
 
-A PID controller corrects a system without ever modeling *why* it deviates from a reference — it reacts only to the *observed* error $e(t)$ between a reference and a measurement, using a proportional, integral, and derivative term. This is the most extensively validated robust-control technique that exists, and it is what most real robots' low-level joint controllers already are. WOLF's contribution is not PID control itself, but where it is injected: directly into a generative diffusion planner's sampling process, at the level of a jointly-predicted future trajectory rather than a single scalar setpoint.
+A PID controller corrects a system without ever modeling *why* it deviates from a reference — it reacts only to the *observed* error $e(t)$ between a reference and a measurement. WOLF's contribution is not PID control itself, but where it is injected: directly into a generative diffusion planner's sampling process, at the level of a jointly-predicted future trajectory.
 
 ### Robust-Gymnasium and the Environment Disruptor
 
-[Robust-Gymnasium](https://github.com/SafeRL-Lab/Robust-Gymnasium) provides a unified perturbation interface (`robust_type` / `robust_config`) injecting disturbances into state, action, reward, and dynamics, in random, adversarial, fixed-selection, or domain-shift modes, across 170+ MuJoCo-based tasks, including Fetch. In WOLF's final design it is used exclusively to construct the evaluation sweep (Section 8) — the diffuser is never trained on anything it produces. For the Fetch scope, the relevant `dynamics` disruptions are exactly the ones already anticipated in this project's earliest design notes (`src/tools/xml_dict.py`'s original comments): gripper grasp-force reduction, arm joint friction increase, and manipulated-object mass increase — Robust-Gymnasium's `robust-force`/`robust-shape` and `dynamics` noise factors map directly onto these.
+[Robust-Gymnasium](https://github.com/SafeRL-Lab/Robust-Gymnasium) provides a unified perturbation interface across 170+ MuJoCo-based tasks including Fetch and dexterous hand tasks. In WOLF's design it is used exclusively to construct the evaluation sweep (Section 8) — the diffuser is never trained on anything it produces.
 
 ---
 
@@ -61,84 +72,174 @@ A PID controller corrects a system without ever modeling *why* it deviates from 
 
 ### 3.1 Diffuser Policy Architecture
 
-A single diffusion model generates the joint sequence $x = (\hat q_{t+1}, a_t, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the real current state $z_t$ (via adaLN, as elsewhere in this project). It is trained with the standard diffusion denoising objective on trajectories collected **only** from the clean, undisturbed simulator:
-
-**What $q$ is, concretely, for Fetch.** Verified against `Gymnasium-Robotics/gymnasium_robotics/envs/fetch/fetch_env.py`: $q = (\text{grip\_pos} \in \mathbb{R}^3,\ \text{gripper\_state} \in \mathbb{R}^2)$ — the gripper's Cartesian position and finger-joint opening. This is deliberately low-dimensional and, importantly, **purely Euclidean** (Section 3.2). The manipulated object's pose (`object_pos`, `object_rel_pos`, and `object_rot` — reported as Euler angles via `rotations.mat2euler`, present only when `has_object=True`, i.e. Push/Slide/PickAndPlace but not Reach) is part of the diffuser's *observation input* $z_t$, but is **not** part of $q$ and is never tracked or corrected via PID (Section 3.2) — WOLF commands the gripper, not the object; the object's behavior is an emergent consequence of correctly-tracked gripper motion, not a directly controlled reference.
+A single diffusion model per task generates the joint sequence $x = (\hat q_{t+1}, a_t, \dots, \hat q_{t+H}, a_{t+H-1})$, conditioned on the real current state $z_t$ (via adaLN). Trained with the standard denoising objective on clean-simulator trajectories only:
 
 $$
 \mathcal{L}_{\text{diff}} = \mathbb{E}\Big[\big\| \epsilon - \epsilon_\theta(x_\tau, \tau, z_t) \big\|_2^2\Big]
 $$
 
-No reward model, value function, or dynamics-context embedding is part of this architecture — the state-prediction half of $x$ *is* what earlier iterations of this project needed a separate world model to obtain (Section 10).
+The diffuser always operates as a flat DDPM. For most tasks it operates in the **ambient state space** $\mathbb{R}^{q\_\text{ambient}}$, including SO(3) components stored as flat quaternions treated as $\mathbb{R}^4$. For locomotion tasks, it operates on **Δq** (per-step joint motion) instead: SO(3) components are mapped to ℝ³ via the Log map, so the model's q-slice has dimension lie\_dim (all Euclidean). In both cases the diffuser training is flat DDPM — manifold structure enters only through (a) the Log map at dataset creation for delta\_q models, and (b) the guidance push-forward at test time.
 
-### 3.2 PID-Guided Test-Time Sampling
+**Per-task q definition:**
 
-Let $t$ index real control steps and $\tau$ index the diffuser's internal denoising steps for one planning call. At control step $t$:
+| Task family | q (ambient) | Components | $q\_\text{ambient}$ | $q\_\text{lie}$ | action dim |
+|---|---|---|---|---|---|
+| **Fetch** | grip\_pos + gripper\_state | Euclidean ℝ³ + ℝ² | 5 | 5 | 4 |
+| **Hopper** | qpos (5) + qvel (6) − root | Euclidean ℝ¹¹ | 11 | 11 | 3 |
+| **HalfCheetah** | qpos (9) + qvel (9) − root | Euclidean ℝ¹⁷ | 17 | 17 | 6 |
+| **Walker2d** | qpos (9) + qvel (9) − root | Euclidean ℝ¹⁷ | 17 | 17 | 6 |
+| **Ant** | z-height + body\_quat(wxyz) + joint\_angles(8) + velocities(14) | ℝ¹ + SO(3) + ℝ²² | 27 | 26 | 8 |
+| **Shadow Hand** (manipulate) | joint\_pos + obj\_pos + obj\_quat | ℝ²⁴ + ℝ³ + SO(3) | 31 | 30 | 20 |
+| **Shadow Hand** (reach) | joint\_pos + wrist\_pos | ℝ²⁷ | 27 | 27 | 20 |
+| **Adroit Pen** | joint\_pos + pen\_pos + rel\_rot | ℝ²⁴ + ℝ³ + ℝ³ | 30 | 30 | 24 |
+| **Adroit** Door/Hammer/Relocate | joint\_pos + obj\_pos | ℝ²⁷ | 27 | 27 | 24 |
+| **Franka Kitchen** | robot\_joints + obj\_states + kettle\_quat | ℝ⁹ + ℝ¹⁷ + SO(3) | 30 | 29 | 9 |
 
-**Tracking error**, purely from sensor measurement — no model of the disruption is involved:
+**Locomotion q note:** `obs_to_q` returns the full flat observation from `env.observation_space` (qpos + qvel as provided by Gymnasium). z = q (same flat obs, no goal dimension). All locomotion diffusers are trained with the `--delta_q` flag: each window's q-slice is replaced by Δq (per-step joint motion), computed on-the-fly from absolute q. For Hopper, HalfCheetah, and Walker2d (all-Euclidean), this is a flat difference. For Ant, the body quaternion slice uses the SO(3) Log map → the model's q-slice lives entirely in Lie algebra space (lie\_dim=26, all Euclidean). The executed step_dim is lie\_dim + action\_dim rather than ambient\_dim + action\_dim. At deployment, `apply_delta_q` reconstructs the absolute q via Exp map for the SO(3) component. Mode A ≡ Mode B for Hopper/HalfCheetah/Walker2d (Euclidean); Ant benefits from the Log/Exp map.
+
+$q\_\text{lie} = q\_\text{ambient} - (\text{number of SO(3) components})$ because each quaternion (4 ambient dims) contributes 3 Lie algebra dims. For all-Euclidean tasks $q\_\text{lie} = q\_\text{ambient}$.
+
+**Fetch q, verified against `fetch_env.py`:** $q = (\text{grip\_pos} \in \mathbb{R}^3, \text{gripper\_state} \in \mathbb{R}^2)$. The manipulated object's pose is part of the conditioning input $z_t$ but not part of $q$ — WOLF commands the gripper, not the object.
+
+### 3.2 Manifold-Aware PID-Guided Test-Time Sampling
+
+Let $t$ index real control steps and $\tau$ index the diffuser's internal denoising steps. At control step $t$:
+
+**Tracking error in the Lie algebra of the state manifold:**
 
 $$
-e(t) = \hat q_t - q_t^{\text{real}} \in \mathbb{R}^5
+e(t) = \text{manifold.compute\_error}(\hat q_t,\, q_t^{\text{real}}) \in \mathbb{R}^{q_{\text{lie}}}
 $$
 
-where $\hat q_t$ was this diffuser's own prediction (made at the *previous* planning call) for what the current state would be, and $q_t^{\text{real}}$ is what the robot's sensors actually report. Because $q$ is exactly $(\text{grip\_pos}, \text{gripper\_state})$ for Fetch (Section 3.1) — Cartesian position and a finger-joint opening, both ordinary Euclidean quantities — **plain subtraction is correct here**, with no orientation/rotation component to worry about: Fetch's gripper orientation is held at a fixed constant quaternion and is never commanded by the action (Section 7), so no $SO(3)$ error term is needed for this scope. (This would not hold for a free-body task like Ant/Humanoid, where the root orientation is a genuine quaternion degree of freedom — out of scope here, Section 1. **Appendix A** works out why plain subtraction specifically breaks for that case, and what replaces it, as an inactive extension.)
+For each component of $q$:
+- **Euclidean component** ($\mathbb{R}^n$): $e_i(t) = \hat q_{i,t} - q_{i,t}^{\text{real}}$ — plain subtraction
+- **SO(3) component** (quaternion, 4 ambient → 3 Lie algebra): $e_i(t) = \text{Log}(\hat R_t \cdot (R_t^{\text{real}})^{-1}) \in \mathbb{R}^3$
 
-**Discrete PID law**, computed once per control step from the real, observed history of $e$:
+For Fetch (all Euclidean) this reduces to the original $e(t) = \hat q_t - q_t^{\text{real}} \in \mathbb{R}^5$.
 
-$$
-u_{\text{PID}}(t) = K_p\, e(t) \;+\; K_i \sum_{s \le t} e(s)\,\Delta t \;+\; K_d\, \frac{e(t) - e(t-\Delta t)}{\Delta t}
-$$
+For Shadow Hand (manipulate), $e(t) \in \mathbb{R}^{30}$: 24 joint-angle errors (subtraction) + 3 object-position errors (subtraction) + 3 object-orientation errors (Log map).
 
-$K_p, K_i, K_d$ are fixed, hand-set **diagonal $5\times5$ gain matrices** — not scalars. The 3 Cartesian position dimensions and the 2 gripper-opening dimensions have different physical scales and actuator authority (Section 3.1's mocap-displacement action space, Section 7), so a single shared gain is not meaningful across them; this is standard PID practice, not a limitation specific to WOLF. Gains are never learned (Section 6 gives the tuning procedure). The integral term includes standard **anti-windup clamping** to bound $\sum_s e(s)\Delta t$, a numerical safeguard, not a learned mechanism.
-
-**Which terms to include is itself an open, per-task question, not a fixed design choice.** $K_i$ corrects persistent/systematic bias (e.g. a constantly elevated friction) but risks windup; $K_d$ damps fast oscillation but amplifies sensor noise (it differentiates a discrete, noisy signal). P-only, PD, and full PID are all valid configurations of the *same* mechanism — Section 8.6 treats which terms are actually necessary as an ablation to run, not something assumed in advance.
-
-**Guided reverse SDE**, for the *next* planning call at $t$: $u_{\text{PID}}(t)$ is held constant across the diffuser's own internal $\tau: 1 \to 0$ sweep (it only changes between control steps, never within one):
+**Discrete PID law in the Lie algebra:**
 
 $$
-dx_\tau = \Big[f(x_\tau,\tau) - g(\tau)^2\big(s_\theta(x_\tau,\tau) - w\, \Gamma \odot u_{\text{PID}}(t)\big)\Big]\,d\tau + g(\tau)\,d\bar w_\tau
+u_{\text{PID}}(t) = K_p\, e(t) \;+\; K_i \sum_{s \le t} e(s)\,\Delta t \;+\; K_d\, \frac{e(t) - e(t-\Delta t)}{\Delta t} \in \mathbb{R}^{q_{\text{lie}}}
 $$
 
-$w$ is a fixed guidance strength; $\Gamma = (\gamma^0, \gamma^1, \dots, \gamma^{H-1})$ decays the correction across the predicted horizon (near-term predicted states are corrected more than far-future ones — a fixed offset applied uniformly across the whole horizon is not a well-justified assumption). The correction is only applied to the state-component slices of $x_\tau$, since $e(t)$ is a state-space quantity.
+$K_p, K_i, K_d$ are fixed diagonal $q_{\text{lie}} \times q_{\text{lie}}$ gain matrices — never learned. Position and orientation dimensions have different physical scales and are tuned separately (Section 6). Anti-windup clamping applies to the integral term.
 
-At $\tau = 0$, the resulting $x$ gives $a_t$ (executed on the real robot) and $\hat q_{t+1}$ (retained as next step's prediction for computing $e(t+1)$).
+**Push-forward to ambient coordinates:**
+
+$$
+u_{\text{ambient}}(t) = \text{manifold.push\_forward}(\hat q_t,\, u_{\text{PID}}(t)) \in \mathbb{R}^{q_{\text{ambient}}}
+$$
+
+For Euclidean components: identity ($u\_{\text{ambient}, i} = u_{\text{PID}, i}$).
+
+For SO(3) components: quaternion-kinematics map $\delta q = \tfrac{1}{2}\hat q \otimes (0, u_{\text{PID}}^R)$, using the previous planning step's predicted quaternion $\hat q$ as the reference. This is Method 1 from Appendix A, now active for all tasks with SO(3) state.
+
+**Two-level control architecture:**
+
+| Level | Time axis | What it computes |
+|---|---|---|
+| **Control-time PID** | $t$: real env steps | Target correction $u^*(t)$ from prediction-vs-sensor error |
+| **Denoising-time PID** | $\tau: T\to 0$: DDPM steps | Adaptive $\hat{u}_\tau$ based on how well the current denoising already incorporates $u^*$ |
+
+#### Level 1 — Control-Time PID (unchanged)
+
+$u^*(t)$ is computed from the real error once per env step as described above and passed as the guidance *target* into the denoising loop.
+
+#### Level 2 — Denoising-Time PID (new)
+
+At each denoising step $\tau$, a **Tweedie prediction** $\hat{x}_0(\tau)$ gives the current best estimate of the clean trajectory:
+
+$$
+\hat{x}_0(\tau) = \frac{x_\tau - \sigma_\tau\,\varepsilon_\theta(x_\tau,\tau)}{\sqrt{\bar\alpha_\tau}}, \qquad \sigma_\tau = \sqrt{1-\bar\alpha_\tau}
+$$
+
+The predicted $q$-component $\hat{q}_\tau = \hat{x}_0(\tau)[0,\,{:}q_{\text{dim}}]$ (where $q_{\text{dim}} = q_{\text{lie}}$ for delta\_q models, $q_{\text{ambient}}$ otherwise) is used to measure how much correction the diffuser is **already** applying:
+
+$$
+\text{corr}_\tau = \begin{cases} \hat{q}_\tau - q_{\text{ref}} & \text{(delta\_q model: flat, both in Lie algebra ℝ^{lie\_dim})} \\ \text{manifold.compute\_error}(\hat{q}_\tau,\, q_{\text{ref}}) & \text{(absolute-q model: SO(3) Log map for SO(3) dims)} \end{cases} \in \mathbb{R}^{q_{\text{lie}}}
+$$
+
+**Residual denoising error** — how much additional correction is still needed:
+
+$$
+\hat{e}_\tau = u^*(t) - \text{corr}_\tau \in \mathbb{R}^{q_{\text{lie}}}
+$$
+
+**Denoising-time PID** with gains $\kappa_p{=}1$ (implicit), $\kappa_i$, $\kappa_d$:
+
+$$
+\hat{I}_\tau = \hat{I}_{\tau+1} + \hat{e}_\tau, \qquad \hat{I}_T = 0
+$$
+
+$$
+\hat{u}_\tau = \underbrace{\hat{e}_\tau}_{\kappa_p=1} + \kappa_i\,\hat{I}_\tau + \kappa_d\underbrace{(\hat{e}_\tau - \hat{e}_{\tau+1})}_{\text{denoising velocity}}
+$$
+
+**Sign interpretation** (verified):
+- $\hat{e}_\tau > 0$: diffuser undershoots $u^*$ → positive guidance pushes $\hat{q}$ toward target → $\text{corr}_\tau$ increases → $\hat{e}$ self-corrects ✓  
+- D term $< 0$ when converging ($\text{corr}_\tau$ growing): damps overshoot ✓  
+- D term $> 0$ when diverging: adds extra push ✓
+
+**Degenerate cases:**
+- $\kappa_d = \kappa_i = 0$: $\hat{u}_\tau = \hat{e}_\tau = u^* - \text{corr}_\tau$ — adaptive P-only (automatically weaker when diffuser already corrects)
+- $\kappa_d = \kappa_i = 0$ and $\text{corr}_\tau \equiv 0$: $\hat{u}_\tau = u^*$ — recovers original constant-bias behavior exactly
+- $u^*(t) = 0$ or first control step: guidance bypassed entirely
 
 #### Discrete, Implementable Form
 
-The continuous SDE above is the theoretical formalism; what actually runs in `src/` is a discrete DDPM-style ancestral sampler. Using $s_\theta = -\epsilon_\theta/\sigma_\tau$ (Section 2), the guided epsilon prediction at each denoising step is:
+Push $\hat{u}_\tau$ to ambient space and apply:
 
 $$
-\tilde\epsilon_\theta(x_\tau,\tau,z_t) = \epsilon_\theta(x_\tau,\tau,z_t) - \sqrt{1-\bar\alpha_\tau}\;\, w\, \Gamma \odot u_{\text{PID}}(t)
+u_{\text{ambient}}(\tau) = \begin{cases} \hat{u}_\tau \,/\, \sigma_q & \text{(delta\_q model: identity push-forward; divide by normalizer std)} \\ \text{manifold.push\_forward}(q_{\text{ref}},\, \hat{u}_\tau) & \text{(absolute-q model: quaternion kinematics for SO(3))} \end{cases} \in \mathbb{R}^{q_{\text{dim}}}
 $$
 
-substituted into the ordinary DDPM ancestral update:
-
 $$
-x_{\tau-1} = \frac{1}{\sqrt{\alpha_\tau}}\Big(x_\tau - \frac{1-\alpha_\tau}{\sqrt{1-\bar\alpha_\tau}}\,\tilde\epsilon_\theta(x_\tau,\tau,z_t)\Big) + \sigma_\tau z, \qquad z \sim \mathcal N(0,I)
+\tilde\varepsilon_\theta(x_\tau,\tau,z_t) = \varepsilon_\theta(x_\tau,\tau,z_t) - \sigma_\tau\, w\, \Gamma \odot u_{\text{ambient}}(\tau)
 $$
 
-$u_{\text{PID}}(t)$ is computed once per control step (not per denoising step $\tau$) and reused across every $\tau$ in that one planning call's ancestral sampling loop.
+substituted into the ordinary DDPM ancestral update. Effect on $\hat{x}_0$:
+
+$$
+\Delta\hat{x}_0 = \frac{\sigma_\tau^2}{\sqrt{\bar\alpha_\tau}}\,w\cdot u_{\text{ambient}}(\tau) = \frac{1-\bar\alpha_\tau}{\sqrt{\bar\alpha_\tau}}\,w\cdot u_{\text{ambient}}(\tau)
+$$
+
+confirming that subtracting from $\varepsilon$ adds to $\hat{x}_0$. After the final denoising step, quaternion slices (absolute-q models only) are renormalized:
+
+$$
+\hat q_{\text{quat}} \leftarrow \hat q_{\text{quat}} / \|\hat q_{\text{quat}}\|
+$$
+
+For delta\_q models (locomotion), the model output is a Lie-algebra Δq; the absolute q is reconstructed at deployment via `apply_delta_q` (Exp map for SO(3), addition for Euclidean). No quaternion renormalization is needed during sampling.
+
+For Fetch (all-Euclidean, absolute-q): push-forward is identity, no quaternion renormalization needed — the formula is the original $\mathbb{R}^5$ design with adaptive guidance strength.
 
 ### 3.3 Deployment Loop
 
 At every control step:
 
 1. Encode $z_t$ from the real current observation.
-2. Run the diffuser's reverse SDE with guidance drift $u_{\text{PID}}(t)$ (Section 3.2) to sample $x$.
+2. Run the diffuser's reverse SDE with guidance drift $u_{\text{ambient}}(t)$ (Section 3.2) to sample $x$.
 3. Execute $a_t$ (the first action in $x$).
 4. Read the real next state $q_{t+1}^{\text{real}}$ from sensors.
-5. Compute $e(t+1) = \hat q_{t+1} - q_{t+1}^{\text{real}}$; update the running P/I/D terms.
+5. Compute $e(t+1) = \text{manifold.compute\_error}(\hat q_{t+1}, q_{t+1}^{\text{real}})$; update P/I/D terms.
 6. Repeat.
 
-No network weight is touched anywhere in this loop. No simulator, world model, or estimator of any kind is invoked — step 2 uses only the diffuser's own trained weights plus the arithmetic PID term from step 5 of the *previous* iteration.
+No network weight is touched anywhere in this loop. No simulator, world model, or estimator of any kind is invoked.
 
 ### 3.4 Why No Disruption Model Is Needed
 
-Earlier iterations of this project (Section 10) all shared one structural assumption: *first identify what is disrupted (a learned latent, an estimated physical parameter), then correct for it.* Every one of them therefore failed exactly when the real disruption fell outside whatever they could identify — a learned model outside its training distribution, a physics-equation model outside its assumed parametric family.
+PID guidance never tries to identify the disruption. It only reacts to the **observed** consequence — the gap between what a nominally-trained diffuser expected and what sensors actually report. That gap is measurable regardless of its cause, known or novel, parametric or structural. This is precisely the property that makes classical feedback control robust without a disturbance model.
 
-PID guidance never tries to identify the disruption at all. It only reacts to the **observed** consequence of the disruption — the gap between what a nominally-trained diffuser expected and what sensors actually report. That gap is measurable regardless of its cause, known or novel, parametric or structural. This is precisely the property that makes classical feedback control robust without a disturbance model, and it is why this design was chosen over every richer alternative explored earlier (Section 10).
+**This does not make the method universally robust.** It is reactive, not anticipatory; it cannot prevent a large deviation before it happens. Section 8 evaluates exactly this boundary, per task family.
 
-**This does not make the method universally robust.** It is a reactive, not anticipatory, correction: it cannot prevent a large deviation before it happens, only reduce it after it is observed, and like any fixed-gain feedback loop it can be under-damped or oscillatory if the real disruption is far outside the regime the gains were tuned for. Section 8 evaluates exactly this boundary.
+### 3.5 Why Not Riemannian Diffusion
+
+A more principled approach would define the diffusion process itself on the product Lie group $G = \mathbb{R}^n \times SO(3)^k$ that the task's state space forms, using manifold-respecting noise (IGSO(3) for SO(3) components) and a score function that is a tangent vector field on $G$. See [Riemannian Score-Based Generative Modelling](https://arxiv.org/abs/2202.02763) (De Bortoli et al., NeurIPS 2022) and [Denoising Diffusion Probabilistic Models on SO(3)](https://openreview.net/forum?id=BY88eBbkpe5) (Leach et al., ICLR 2022).
+
+This is deliberately **not** implemented: training a flat DDPM on ambient coordinates is substantially simpler, and the manifold awareness needed for correct guidance (SO(3) Log map + push-forward) can be added at test time without changing training at all. Escalate to full Riemannian Diffusion only if off-manifold drift during denoising proves a practical problem in experiments — not as a default.
 
 ---
 
@@ -146,24 +247,39 @@ PID guidance never tries to identify the disruption at all. It only reacts to th
 
 ### What Is Actually Needed
 
-Only clean, undisturbed trajectories, to train the diffuser (Section 3.1). No disruptor sweep, no HDF5 dataset spanning physical parameter combinations, no metadata bookkeeping for disruption configurations — the large-scale data pipeline earlier iterations of this project required (Section 10) is no longer part of training at all.
+Only clean, undisturbed trajectories, to train the diffuser. No disruptor sweep, no metadata bookkeeping for disruption configurations.
 
-### Collection: No Pre-Existing Expert Dataset Exists for Fetch — Build One via SAC+HER
+### Collection: Build Expert Datasets via SAC (or task-appropriate RL)
 
-Fetch tasks have sparse, binary success rewards, and there is no off-the-shelf expert demonstration dataset for them (unlike, e.g., D4RL for locomotion). These exact four tasks are the original benchmark for **Hindsight Experience Replay** (Andrychowicz et al., 2017), which is the standard, well-established way to make sparse-reward Fetch tasks tractable for off-the-shelf RL. Concretely, per task:
+No off-the-shelf expert demonstration dataset exists for any of these tasks. Per task:
 
-1. **Train SAC+HER (or DDPG+HER) to convergence in the clean environment** (plain `gymnasium_robotics`, no Robust-Gymnasium involved). Off-the-shelf, unmodified — this is deliberately the least novel step in the whole pipeline.
-2. **Roll out the converged policy** (near-deterministic) to collect a large batch of episodes.
-3. **Filter to successful episodes only.** This is not optional. $\hat q$ is used directly as the PID reference (Section 3.2) — training on unfiltered data (including failures) risks the diffuser generating a plausible-looking but *unsuccessful* reference trajectory, which would then actively guide the corrected action toward failure rather than away from it.
-4. *(Optional alternative to hard filtering.)* Condition the diffuser on a binary success flag at training time (Decision-Diffuser-style, Ajay et al., 2022) and always condition on "success $=1$" at sampling time — lets all collected data be used while still steering generation toward successful references.
+1. **Train an expert policy to convergence in the clean environment** (plain `gymnasium_robotics` / `gymnasium`, no Robust-Gymnasium).
+   - **Fetch / Shadow Hand:** SAC+HER (`train_sac_her.py`) — sparse reward + Hindsight Experience Replay.
+   - **Locomotion (Hopper, HalfCheetah, Walker2d, Ant):** SAC without HER (`train_sac_locomotion.py`) — flat obs, no goal conditioning, mean_return based eval.
+   - **Adroit:** DAPG (Demo Augmented Policy Gradient, the standard for this benchmark).
+   - **Franka Kitchen:** TD3+BC or IQL (standard offline-RL baselines for this benchmark).
+2. **Roll out the converged policy** to collect a large batch of episodes.
+3. **Filter episodes by quality.** For GoalEnv tasks: keep successful episodes only (`is_success=True`). For locomotion: keep episodes where cumulative return ≥ `spec.reward_threshold` (degenerate episodes where the agent falls immediately are discarded).
+4. *(Optional)* Condition the diffuser on a binary success flag at training time (Decision-Diffuser-style) and always condition on "success=1" at sampling time — lets all collected data be used while still steering generation toward successful references.
 
-Given Fetch's low-dimensional state ($q \in \mathbb{R}^5$, Section 3.1), on the order of tens of thousands of successful episodes per task is a reasonable starting budget — far smaller than typical D4RL-scale datasets. A separate diffuser is trained per task by default (simpler, no cross-task interference); a shared multi-task diffuser conditioned on task identity is a possible later extension, not the default.
+### Storage Layout
 
-Standard tools apply for storage/versioning: HDF5/Zarr, DVC.
+All task artifacts live under a configurable root (`WOLF_ARTIFACT_ROOT` env var, default `./artifacts`):
+
+```
+artifacts/
+  <task_key>/
+    expert_policy/   ← SAC+HER / DAPG / IQL checkpoint (.zip)
+    dataset/         ← diffuser training dataset (diffuser_train.h5)
+    diffuser/        ← trained model weights (model.pt) + config (config.yaml)
+    evaluation/      ← evaluation result CSVs / plots
+```
+
+`TaskSpec.paths` in `src/envs/task_specs.py` gives typed accessors for these paths (`.expert_policy_checkpoint`, `.dataset_h5`, `.diffuser_checkpoint`, etc.).  `TaskSpec.paths.makedirs()` creates the directory tree.
 
 ### Robust-Gymnasium's Role: Evaluation Only
 
-The disruptor-swept sweeps (`robust_type`, `noise_factor`, `noise_type`, magnitude ranges) previously used to build a training dataset (Section 10) are now defined only in `configs/disruption_sweeps/*.yaml` for the evaluation suite (Section 8) — they parameterize *test* conditions, not training data.
+Disruption-swept sweeps are defined only in `configs/disruption_sweeps/*.yaml` for the evaluation suite (Section 8) — they parameterize *test* conditions, not training data.
 
 ---
 
@@ -175,24 +291,32 @@ $$
 \mathcal{L}_{\text{diff}} = \mathbb{E}\Big[\big\| \epsilon - \epsilon_\theta(x_\tau, \tau, z_t) \big\|_2^2\Big]
 $$
 
-(Section 3.1), computed on clean-simulator trajectories only. The PID guidance term (Section 3.2) is not a loss — it is an arithmetic control law with fixed gains, applied only at inference time.
+computed on clean-simulator trajectories only. The PID guidance term is not a loss — it is an arithmetic control law with fixed gains, applied only at inference time.
 
 ---
 
 ## 6. Training and Deployment Strategy
 
-### Training (once, offline)
+### Training (once, offline, per task)
 
-Train the diffuser via $\mathcal{L}_{\text{diff}}$ on clean-simulator trajectories (Section 4).
+Train the diffuser via $\mathcal{L}_{\text{diff}}$ on clean-simulator trajectories (Section 4). Model checkpoint and config are saved to `TaskSpec.paths.diffuser_dir`.
 
 ### Gain Tuning (not weight training)
 
-The only thing tuned after the diffuser is trained is the gain set $\{K_p, K_i, K_d, w, \gamma\}$ (Section 3.2) — never gradient descent on a network. This is a two-stage procedure, both stages classical:
+The full gain set is $\{K_p, K_i, K_d, w, \gamma, \kappa_d, \kappa_i\}$:
 
-1. **Classical auto-tuning on the clean simulator (no disruption information used at all).** Run Ziegler–Nichols or relay-feedback (Åström–Hägglund) auto-tuning per state dimension on the same clean simulator the diffuser was trained on, to get an initial diagonal $K_p, K_i, K_d$. This step characterizes only how twitchy/damped the *nominal* system is — it needs no access to Robust-Gymnasium at all.
-2. **A small held-out validation sweep to refine.** Using a set of Robust-Gymnasium disruption configurations disjoint from the final evaluation sweep (Section 8), refine step 1's gains and set $w, \gamma$ (which classical PID tuning methods don't cover, since they are specific to how the PID term is injected into the diffusion sampler) via a small grid/random search.
+- $K_p, K_i, K_d$: control-time PID gains — diagonal $(q_{\text{lie}} \times q_{\text{lie}})$ matrices, tuned per Lie-algebra dimension
+- $w, \gamma$: guidance strength and horizon decay — scalars
+- $\kappa_d, \kappa_i$: denoising-time PID gains — scalars (not per-dimension; the denoising loop operates on the already gain-weighted $u^*$). Defaults: $\kappa_d{=}0, \kappa_i{=}0$. Start with $\kappa_i{=}0$ (integral can cause windup across 1000 denoising steps); tune $\kappa_d \in [0, 1]$ first.
 
-**This tuning procedure must itself stay cheap.** If finding a working gain set turns out to require extensive manual iteration or a large validation sweep, that is a hidden cost undermining the "training-free" claim, not a detail to gloss over — Section 8.6 explicitly measures and reports how much tuning effort was actually needed, not just best-case post-tuning performance.
+Two-stage tuning:
+
+1. **Classical auto-tuning on the clean simulator (no disruption information used at all).** Run Ziegler–Nichols or relay-feedback auto-tuning per Lie-algebra dimension. For SO(3) components, this operates on the axis-angle error magnitude, which behaves like a scalar for small errors.
+2. **A small held-out validation sweep** (Robust-Gymnasium configurations disjoint from the final evaluation sweep) to refine and set $w, \gamma$.
+
+Position and rotation gain entries should be tuned independently — they have different physical scales (metres vs radians).
+
+**The tuning effort is itself a measured cost** (Section 8.6).
 
 ### Deployment
 
@@ -202,11 +326,25 @@ Run the loop in Section 3.3. No further training or fine-tuning ever occurs.
 
 ## 7. Action Space
 
-Verified against `Gymnasium-Robotics/gymnasium_robotics/envs/fetch/fetch_env.py`: the action is $a \in \mathbb{R}^4 = (dx, dy, dz, \text{gripper\_ctrl})$, a **Cartesian mocap displacement** for the gripper plus a gripper open/close control — applied via a MuJoCo mocap weld constraint (`mocap_set_action`), not joint torques. The gripper's orientation is set once to a fixed constant quaternion (`gripper_rotation = [1, 0, 1, 0]`) and is **never** part of the action — orientation is not commanded at all in these four tasks.
+**Fetch:** $a \in \mathbb{R}^4 = (dx, dy, dz, \text{gripper\_ctrl})$, a Cartesian mocap displacement plus gripper control. Gripper orientation is fixed at a constant quaternion and never commanded.
 
-This resolves, for this scope, a question earlier iterations of the project (Section 10) had to special-case generically (does the reference come from the action directly, or does it need a model): here the action **is already** a desired Cartesian displacement of exactly the quantity Section 3.2 tracks (`grip_pos`), so the diffuser's predicted $\hat q_{t+1}$ and the executed action are two views of the same intended reference, and the tracking-error mechanism applies with no torque-vs-position special-casing needed.
+**Hopper:** $a \in \mathbb{R}^3$, torque for thigh/leg/foot joints.
 
-**Contact-rich tasks remain the hardest case.** `FetchPush`, `FetchSlide`, and `FetchPickAndPlace` (`has_object=True`) involve gripper-object contact; task-relevant parameters (object mass, object-specific friction) are unobservable until contact begins, and contact transitions are locally non-smooth. `FetchReach` (`has_object=False`) has no contact at all and is expected to be the easiest case. A fixed-gain PID reacting to post-contact tracking error is, if anything, a more honest fit for the contact-rich tasks than trying to model or estimate contact-specific parameters in advance (no model to be wrong about), but Section 8 evaluates this explicitly, per task, rather than assuming it works.
+**HalfCheetah:** $a \in \mathbb{R}^6$, torque for 6 body joints (back + front legs).
+
+**Walker2d:** $a \in \mathbb{R}^6$, torque for 6 body joints (two legs × 3 joints each).
+
+**Ant:** $a \in \mathbb{R}^8$, torque for 8 joint actuators (4 legs × 2 joints each).
+
+**Shadow Hand (manipulate):** $a \in \mathbb{R}^{20}$, continuous tendon/joint actuation. The 20-dimensional action controls the 20 actuated degrees of freedom of the ShadowHand model.
+
+**Adroit:** $a \in \mathbb{R}^{24}$, joint torques for all 24 DOF.
+
+**Franka Kitchen:** $a \in \mathbb{R}^9$, Franka arm joint position targets.
+
+**Contact-rich tasks remain the hardest case.** FetchPush/Slide/PickAndPlace, all Shadow Hand manipulation tasks, and Adroit all involve gripper-object contact; task-relevant parameters (object mass, friction) are unobservable until contact begins. A fixed-gain PID reacting to post-contact tracking error is, if anything, a more honest fit than trying to model contact parameters in advance — but Section 8 evaluates this explicitly, per task, rather than assuming it works.
+
+**Locomotion fall-recovery limitation.** For Hopper and Walker2d, episodes terminate when the agent becomes "unhealthy" (torso height below threshold). The PID guidance can steer the agent back toward nominal gait while it is still upright, but cannot recover from a completed fall — the environment resets. HalfCheetah has no termination condition; Ant's termination is loose. This is the expected operating boundary; Section 8.5 documents it explicitly.
 
 ---
 
@@ -214,35 +352,47 @@ This resolves, for this scope, a question earlier iterations of the project (Sec
 
 ### 8.1 Diffuser Prediction Accuracy (Clean Environment)
 
-Sanity check only: reconstruction/future-prediction error of $\hat q_{1:H}$ against ground truth, in the clean simulator the diffuser was trained on. This should be low by construction; it is not a robustness claim.
+Sanity check: reconstruction/future-prediction error of $\hat q_{1:H}$ against ground truth in the clean simulator. Low by construction; not a robustness claim.
 
 ### 8.2 Policy Robustness Under Disruption
 
-Deploy inside Robust-Gymnasium, sweeping `robust_type`/`noise_factor`/`noise_type`/magnitude (Section 4's evaluation-only sweep configs), and compare:
+Deploy inside Robust-Gymnasium, sweeping `robust_type`/`noise_factor`/`noise_type`/magnitude, and compare:
 
-1. **Unguided diffuser** ($u_{\text{PID}} \equiv 0$) — isolates how much the PID term itself contributes, versus the diffuser's own clean-trained competence.
+1. **Unguided diffuser** ($u_{\text{PID}} \equiv 0$) — isolates the PID term's contribution.
 2. **PID-guided diffuser (proposed)**.
-3. **Model-free domain-randomization baseline** — expensive upper reference, not something WOLF needs to beat.
-4. **Every earlier design from Section 10** (as compute allows) — quantifies what, if anything, was lost by discarding each one, and at what compute savings.
+3. **Model-free domain-randomization baseline** — expensive upper reference.
+4. **Earlier designs from Section 10** (as compute allows).
 
 ### 8.3 Generalization Capability (Sim2Real Proxy)
 
-Within each of the four Fetch tasks: interpolation/extrapolation on disruption magnitude, and combined disruptions (e.g. reduced grasp force **and** increased object mass simultaneously) — specifically testing whether reactive, model-free PID correction degrades gracefully outside the gains' tuning range, since (Section 3.4) it makes no claim to generalize via a learned or estimated model. ("Unseen tasks" generalization is out of scope given the fixed four-task scope, Section 1.)
+Interpolation/extrapolation on disruption magnitude, and combined disruptions — testing whether reactive model-free PID correction degrades gracefully outside the gains' tuning range.
 
 ### 8.4 Structural-Mismatch Stress Test
 
-Deliberately introduce a disruption **outside** the parametric family any earlier white-box attempt would have assumed (Section 10) — e.g., a discontinuous/non-Coulomb contact response, an unmodeled joint coupling — and check that PID guidance degrades gracefully rather than failing silently. This is the honest boundary-of-applicability test: PID guidance is not scoped to parametric disruptions the way a learned-latent or physics-parameter approach would be, since it never assumes a model of the disruption at all — this test verifies that claim empirically rather than by assumption.
+Deliberately introduce a disruption outside the parametric family any white-box attempt would assume (e.g. discontinuous contact response, unmodeled joint coupling) and check that PID guidance degrades gracefully. This is the honest boundary-of-applicability test.
 
 ### 8.5 Per-Task Breakdown
 
-Report 8.2–8.4 separately for each of the four tasks, not as one pooled number — per Section 7, `FetchReach` (no contact) is expected to be the easiest, and `FetchPush`/`FetchSlide`/`FetchPickAndPlace` (contact-rich, `has_object=True`) progressively harder as grasp/contact precision matters more.
+Report 8.2–8.4 separately for each task within each family. Expected difficulty ordering:
+
+- **Fetch:** FetchReach (no contact) < FetchPush < FetchSlide < FetchPickAndPlace (contact + grasp)
+- **Locomotion:** Hopper / HalfCheetah (open-loop tolerant) < Walker2d (bilateral symmetry dependency) < Ant (highest redundancy; most robust to action noise, most sensitive to gravity/wind)
+- **Shadow Hand:** HandReach < Manipulate (orientation required)
+- **Adroit:** Door/Hammer < Pen (orientation precision required)
+- **Franka Kitchen:** per-subtask (microwave < kettle pick, since kettle requires SO(3) tracking)
 
 ### 8.6 Gain Sensitivity, Term Ablation, and Real-Time Feasibility
 
-- **P vs. PD vs. full PID ablation.** Section 3.2 deliberately leaves which terms are necessary as an open question — do not assume PID is the right default. Compare P-only, PD, and full PID under the same evaluation sweep (Section 8.2) per task; report whether $K_i$'s persistent-bias correction or $K_d$'s oscillation damping is actually earning its keep (and its windup/noise cost) for each task, rather than including all three by default.
-- **Tuning-cost measurement.** Report how much effort Section 6's two-stage tuning actually took to reach a working gain set (e.g. number of auto-tuning/validation-sweep iterations, whether Stage 1 alone sufficed or Stage 2 refinement was necessary) — not just the best-case performance after tuning. A gain set that is difficult or unstable to find is a real cost this method must be charged for.
-- **Gain sensitivity surface.** Sweep $\{K_p, K_i, K_d, w, \gamma\}$ and report the stability/performance surface — including deliberately mis-tuned gains, to characterize the failure mode (oscillation vs. sluggishness) rather than only reporting best-case numbers.
-- **Real-time feasibility.** One diffuser sampling call per control step (no branching, no external rollout), so cost is bounded by the diffuser's own (few-step/distilled) sampling latency alone — report this directly against the task's required control rate.
+- **P vs. PD vs. full PID ablation** (control-time). Per task, per task family.
+- **Denoising-time PID ablation**: constant-bias ($\kappa_d{=}\kappa_i{=}0$) vs. adaptive-P ($\kappa_d{=}0$) vs. P+D ($\kappa_d{>}0$). Does denoising-velocity damping reduce overshoot under high-gain conditions?
+- **Position vs. rotation gain separation.** For tasks with SO(3) components, report whether using separate gains for position and orientation Lie-algebra entries matters in practice.
+- **Tuning-cost measurement.** How much effort was actually needed (iterations, whether Stage 1 alone sufficed).
+- **Gain sensitivity surface.** Sweep and characterize stability/performance including mis-tuned cases.
+- **Real-time feasibility.** Diffuser sampling latency vs. required control rate, per task.
+
+### 8.7 Validation Sequence
+
+Fetch results gate the non-Fetch experiments: if the PID-guided diffuser fails to demonstrably outperform the unguided baseline on Fetch under Robust-Gymnasium disruptions, that is the result — the mechanism does not work as hypothesized and there is no motivation to scale to dexterous tasks. If Fetch succeeds, Shadow Hand / Adroit / Franka Kitchen proceed.
 
 ---
 
@@ -254,8 +404,9 @@ Expected outcomes:
 
 - **A minimal training pipeline**: one model, one loss, one dataset source (clean trajectories only).
 - **A minimal, fully classical test-time mechanism**: PID gains, not learned networks, provide the robustness.
-- **Robustness without a disruption model**: verified via the structural-mismatch stress test (8.4), which no earlier (white-box or black-box) design in this project's history could pass by construction.
-- **An explicit, honest scope**: Section 8.5's stratification and 8.4's stress test are meant to show *where this breaks down*, not just where it works.
+- **Manifold awareness without Riemannian training**: the manifold structure of SO(3)-valued state components is handled entirely at test time (Log map error + push-forward guidance), with no change to the diffuser training procedure.
+- **Robustness without a disruption model**: verified via the structural-mismatch stress test (8.4).
+- **An explicit, honest scope**: Section 8.5/8.7's stratification and gating show *where this breaks down* and *whether it scales*, not just where it works.
 
 ---
 
@@ -264,90 +415,176 @@ Expected outcomes:
 ### Direct precedents for the final design
 
 - **[Diffuser](https://arxiv.org/abs/2205.09991)** (Janner et al., 2022): joint state-action trajectory diffusion — Section 3.1's architecture.
-- **[Diffusion Policy](https://arxiv.org/abs/2303.04137)** (Chi et al., RSS 2023): action-only diffusion conditioned on observation. WOLF considered this first (it is simpler) and moved to Diffuser's joint modeling specifically because action-only diffusion has no free byproduct prediction of the resulting state, which the tracking-error mechanism (Section 3.2) needs.
+- **[Diffusion Policy](https://arxiv.org/abs/2303.04137)** (Chi et al., RSS 2023): action-only diffusion. WOLF moved to Diffuser's joint modeling specifically because action-only diffusion has no free state-prediction byproduct, which the tracking-error mechanism needs.
 - **Score-based diffusion SDEs and classifier/reward guidance** (Song et al., 2021; Dhariwal & Nichol, 2021): the mathematical framework Section 3.2's PID drift term is expressed in.
-- **Classical PID / feedback control theory**: not attributable to a single paper — foundational control theory, and the actual source of whatever robustness this method has.
+- **[Riemannian Score-Based Generative Modelling](https://arxiv.org/abs/2202.02763)** (De Bortoli et al., NeurIPS 2022) and **[DDPM on SO(3)](https://openreview.net/forum?id=BY88eBbkpe5)** (Leach et al., ICLR 2022): the more principled alternative considered and deferred (Section 3.5).
+- **Classical PID / feedback control theory**: the actual source of whatever robustness this method has.
 
 ### Design paths explored and abandoned in this project
 
 In order, each replaced by the next for a specific, identified reason:
 
-1. **Language-conditioned Hyper-LoRA world model** (original project scope): a DiT world model whose dynamics were controlled via natural-language-conditioned LoRA updates, for fault diagnosis. Abandoned when the project's goal shifted from *diagnosing* faults to *surviving* them (sim2real robustness), at which point language conditioning was no longer load-bearing.
-2. **Robust-MDP imagination** (branched/adversarial world-model rollouts, CVaR aggregation, a learned latent safety barrier): trained a policy via minimax imagination inside a learned world model. Abandoned for requiring joint adversary/critic/barrier training with known minimax instability, for a benefit later shown to be obtainable without any of it.
-3. **MPPI test-time search**: a frozen world model scored many sampled candidate action sequences per control step. Abandoned for $O(K \times H)$ per-step cost incompatible with real-time control.
-4. **Feedback-linearization via a learned WAM Jacobian**: single-step correction using a world model's local action-Jacobian. Abandoned because it required maintaining a full generative world model (and a few-step/distilled sampling path) purely to compute a local derivative.
-5. **Context-conditioned critic (DynaGuide-style) guidance**: dropped the generative world model in favor of a Q-function over macro-actions, conditioned on an inferred dynamics-context embedding. Abandoned because it still required an offline-trained, disruption-swept critic — not truly training-free, and still failed outside its training distribution.
-6. **Physics-prior online system identification**: replaced the learned critic with known rigid-body equations and recursive-least-squares parameter estimation. Genuinely training-free, but abandoned as the *only* mechanism because it is fundamentally blind to any disruption outside the assumed parametric family (structural mismatch) — see Section 8.4.
-7. **PID-guided Diffuser (final)**: replaces disruption *identification* (learned or analytical) with disruption-agnostic *reaction* to observed tracking error, closing the gap this whole sequence of designs was trying to close, without needing to know what "the gap" actually is.
-
-This is a synthesis of established techniques (Diffuser, score-based guidance, classical PID control) combined in a way not found in the literature surveyed so far — using a classical feedback law as the guidance signal for a generative trajectory-diffusion planner, specifically to avoid ever needing a model of the sim2real gap. A full literature review (adaptive control, guided-diffusion planning, sim2real system identification) is still needed before claiming this combination is novel in a paper draft.
+1. **Language-conditioned Hyper-LoRA world model**: abandoned when the project's goal shifted from diagnosing faults to surviving them.
+2. **Robust-MDP imagination**: abandoned for requiring joint adversary/critic/barrier training with known minimax instability.
+3. **MPPI test-time search**: abandoned for $O(K \times H)$ per-step cost incompatible with real-time control.
+4. **Feedback-linearization via a learned WAM Jacobian**: abandoned because it required maintaining a full generative world model purely to compute a local derivative.
+5. **Context-conditioned critic (DynaGuide-style) guidance**: abandoned because it still required an offline-trained, disruption-swept critic.
+6. **Physics-prior online system identification**: abandoned as the *only* mechanism because it is blind to any disruption outside the assumed parametric family.
+7. **PID-guided Diffuser (final)**: replaces disruption *identification* with disruption-agnostic *reaction* to observed tracking error.
 
 ---
 
-## Appendix A: Rotation-Aware Guidance (Inactive Extension, Not Used for Fetch)
+## Appendix A: e(t) Design Ablation
 
-None of the four Fetch tasks require this — `q` has no rotational degree of freedom (Section 3.1/7). This appendix exists so that extending scope to a task where it *does* matter (e.g. a free-body root orientation, or a Fetch variant whose goal includes gripper/object orientation) has a documented, worked-out starting point, rather than requiring this derivation to be redone.
+### A.1 Overview
 
-### The General Principle
+WOLF's guidance is studied across five modes: one no-guidance baseline (Mode 0) plus four modes that vary two orthogonal axes.
 
-A guidance term is added directly to the score/noise prediction:
+| | **No guidance** | **Score guidance** | **Action correction** |
+|---|---|---|---|
+| **No e(t)** | **Mode 0** (baseline) | — | — |
+| **Euclidean e(t)** | — | **Mode A** | — |
+| **Manifold e(t)** | — | **Mode B** (default) | **Mode C** (no score) / **Mode D** (both) |
 
-$$
-\tilde\epsilon_\theta = \epsilon_\theta - \sqrt{1-\bar\alpha_\tau}\; w\, \Gamma \odot (\text{guidance term})
-$$
+**What each mode tests:**
 
-For this addition to be meaningful, **the guidance term must live in exactly the same coordinate space $\epsilon_\theta$ does.** For Euclidean state dimensions (Fetch's `grip_pos`, `gripper_state`), the natural space to compute a tracking error in and the ambient space $\epsilon_\theta$ occupies are the same $\mathbb{R}^n$, so this is automatically satisfied — which is *why* Section 3.2 never had to discuss it. It stops being automatic the moment a state dimension lives on a curved manifold rather than a flat vector space.
+- **0 → A/B/C/D**: Does guidance help at all? (No-guidance diffuser vs. any guided variant under perturbed dynamics)
+- **A → B**: Does geometric correctness of e(t) matter? (SO(3) Log map vs. flat subtraction)
+- **B → D**: Does adding action-space correction on top of score guidance help?
+- **B → C**: Is direct action correction alone sufficient, without touching the score?
+- **C → D**: Does score guidance add value when action correction is already present?
 
-### Why Rotations Break the Automatic Case
+Set `error_mode` in `src/configs/correction/default.yaml`. Options: `none` (0) / `euclidean` (A) / `manifold` (B, default) / `action` (C) / `combined` (D).
 
-A diffusion model does not know or respect manifold structure: whatever numbers represent a rotation (e.g. a unit quaternion $(w,x,y,z)$) are treated by $\epsilon_\theta$ as four arbitrary flat coordinates, noised and denoised exactly like any other dimension, with no built-in awareness of the unit-norm constraint. Plain subtraction of two quaternions is consequently not a meaningful "rotation error" ($q$ and $-q$ represent the identical rotation but subtract to a large nonzero vector), and naively guiding the ambient quaternion coordinates directly can push samples off the valid (unit-norm) manifold entirely — into a region the diffuser, trained only on valid rotations, has no idea how to interpret.
+---
 
-### Method 1: The Two-Step Fix (Manual)
+### A.2 Mode 0 — No Guidance (Baseline)
 
-**1. Compute the error in the rotation's natural (tangent) space, not the ambient one.** $SO(3)$ is a curved 3-dimensional manifold; at any point, its tangent space is a genuine flat 3-dimensional vector space (matching rotation's 3 true degrees of freedom — 2 for axis direction, 1 for angle), obtained via the Lie-group logarithm map:
-
-$$
-e^R(t) = \text{Log}\big(\hat R_t\, (R_t^{\text{real}})^{-1}\big) \in \mathbb{R}^3
-$$
-
-Ordinary PID arithmetic is valid here, exactly as in Section 3.2:
-
-$$
-u^R_{\text{PID}}(t) = K_p^R\, e^R(t) + K_i^R \sum_{s\le t} e^R(s)\,\Delta t + K_d^R\, \dot e^R(t) \in \mathbb{R}^3
-$$
-
-**2. Push the correction back into the ambient coordinates $\epsilon_\theta$ actually uses.** If the rotation is represented as a quaternion, this uses the standard quaternion-kinematics identity $\dot q = \tfrac12 q \otimes \omega$:
+The diffuser runs without any PID feedback. No e(t) is computed, the PID state is never updated, and the reverse SDE runs as a plain unconditional sample:
 
 $$
-\delta(\hat q_{t+k}) = \frac{1}{2}\,\hat q_{t+k} \otimes \begin{pmatrix}0 \\ u^R_{\text{PID}}(t)\end{pmatrix} \in \mathbb{R}^4
+\tilde\epsilon_\theta = \epsilon_\theta(x_\tau, \tau, z_t) \qquad (\text{no additive guidance term})
 $$
 
-which is what actually gets subtracted from $\epsilon_\theta$'s rotation-slice, analogous to Section 3.2's "Discrete, Implementable Form." **Renormalize** $\hat q_{t+k} \leftarrow \hat q_{t+k} / \|\hat q_{t+k}\|$ after each guided step — the guarantee that this stays on the manifold is not automatic (previous paragraph), so it is enforced explicitly rather than assumed.
+The executed action is the raw diffuser output; no action residual is applied.
 
-### Method 2: A Scalar Energy, Differentiated by Autograd
+**Why this matters for problem formulation.** A diffuser trained on nominal data encodes trajectories that are physically consistent with nominal dynamics. Under perturbed dynamics ($f_{\text{perturbed}} \ne f_{\text{nominal}}$), the executed actions produce states that diverge from the predicted trajectory, and the diffuser has no mechanism to detect or compensate for this drift. Mode 0 makes this failure visible: it is the *intended* failing condition that WOLF is designed to fix.
 
-Classifier guidance (Section 2) never has to worry about "matching spaces" at all: for any scalar function $f: \mathbb{R}^n \to \mathbb{R}$, $\nabla f$ lives in exactly the same $\mathbb{R}^n$ as its input, by the definition of a gradient — regardless of what spaces $f$ passes through internally. Method 1 side-steps this because it is *hand-derived*, not autodiff'd: the position-error case never needed to think about it because the gradient of a quadratic Euclidean cost trivially lands back in the same space by construction, and Method 1's rotation error was computed the same "by hand" way, in the *wrong* (tangent) space, requiring the manual push-forward to correct for it.
+**Expected outcome.** Mode 0 should perform similarly to Mode B (and other guided modes) on nominal environments — confirming the diffuser is competent — but degrade significantly under physics perturbations (mass, friction, gravity, damping changes in Robust-Gymnasium), while Modes A–D show graded improvements. Without this baseline, there is no evidence that guidance provides any benefit at all.
 
-The alternative is to never leave autodiff's hands: define a single scalar geodesic-distance energy directly as a function of $x_\tau$'s ambient (quaternion) slice,
+---
 
-$$
-\mathcal{E}(x_\tau) = \frac{1}{2}\Big\| \text{Log}\big(R(\hat q_{t+k})\,(R_t^{\text{real}})^{-1}\big) \Big\|^2
-$$
+### A.3 Mode A — Euclidean e(t), Score Guidance
 
-where $R(\cdot)$ (quaternion $\to$ rotation matrix) is itself differentiable, and let backpropagation produce the guidance term:
+For all state components including SO(3), use plain vector subtraction:
 
 $$
-\text{guidance} = -\nabla_{x_\tau} \mathcal{E}(x_\tau)
+e^A(t) = \hat q(t) - q_{\text{real}}(t) \quad \in \mathbb{R}^{\text{lie\_dim}}
 $$
 
-The chain rule automatically returns this to $x_\tau$'s ambient space — no hand-derived push-forward formula needed. Renormalization is still required afterward (an energy's gradient tells you a descent *direction*, not that the unit-norm constraint holds).
+For SO(3) components specifically, the xyz part of the quaternion difference is taken (discarding the $w$ component) to keep the output dimension equal to lie\_dim. This is geometrically incorrect — the subtraction does not respect the group structure of SO(3) and is ambiguous under quaternion sign flip — but serves as the baseline for Modes B–D.
 
-### Method Ablation
+The score guidance step is identical to Mode B:
 
-Which method is actually better is not assumed — `src/evaluation/eval_rotation_guidance_ablation.py` runs a three-way comparison (Method 1, Method 2, and a no-guidance baseline) on tracking accuracy, off-manifold drift before renormalization, and per-step wall-clock cost (Method 2 pays for an extra backward pass through $R(\cdot)$ and the log-map; Method 1 does not). Like the rest of this appendix, this evaluation is inactive until scope includes a task with a rotational state dimension — `src/correction/rotation_guidance.py` implements both methods behind a shared `RotationGuidanceMethod` dispatch so the comparison is ready to run rather than needing to be designed later.
+$$
+\tilde\epsilon_\theta = \epsilon_\theta(x_\tau,\tau,z_t) - \sqrt{1-\bar\alpha_\tau}\cdot w \cdot \Gamma \odot u_{\text{ambient}}(t)
+$$
 
-### Why Not Just Implement This Properly (Riemannian Diffusion) Now
+where $u_{\text{ambient}}$ is the push-forward of $u_{\text{PID}} = K_p e^A(t) + \ldots$
 
-A more principled fix exists in the literature: define the diffusion process *itself* on $SO(3)$ — using a manifold-respecting noise distribution (IGSO(3)) and geodesic-based forward/reverse steps — rather than patching guidance on top of an otherwise manifold-agnostic model. See [Riemannian Score-Based Generative Modelling](https://arxiv.org/abs/2202.02763) (De Bortoli et al., NeurIPS 2022) and [Denoising Diffusion Probabilistic Models on SO(3) for Rotational Alignment](https://openreview.net/forum?id=BY88eBbkpe5) (Leach et al., ICLR 2022); IGSO(3) is used in production systems such as [RFdiffusion](https://github.com/baker-laboratory/rf_diffusion_all_atom/blob/main/igso3.py).
+---
 
-This is deliberately **not** implemented now: no current task needs it (this whole appendix is inactive), and this project's own history (the "Design paths explored and abandoned" list above) is a record of prematurely building machinery ahead of demonstrated need and later removing it. If scope ever extends to a genuinely rotational task, Method 1 or Method 2 above (whichever the ablation favors) is the thing to try first; escalate to a full Riemannian diffusion process only if both prove insufficient in practice — not as a default.
+### A.4 Mode B — Manifold-Aware e(t), Score Guidance (Default)
+
+#### A.4.1 Euclidean components
+
+$$
+e^{\mathbb{R}}(t) = \hat q^{\mathbb{R}}(t) - q^{\mathbb{R}}_{\text{real}}(t) \quad \in \mathbb{R}^n
+$$
+
+#### A.4.2 SO(3) components: Log-Map Error + Push-Forward
+
+**Error in the Lie algebra:**
+
+$$
+e^R(t) = \mathrm{Log}\!\big(\hat R_t\,(R_t^{\text{real}})^{-1}\big) \in \mathbb{R}^3
+$$
+
+PID accumulation in $\mathbb{R}^3$:
+
+$$
+u^R_{\text{PID}}(t) = K_p^R\,e^R(t) + K_i^R\!\sum_{s \le t}e^R(s)\,\Delta t + K_d^R\,\dot e^R(t)
+$$
+
+**Push-forward to ambient quaternion coordinates** (quaternion kinematics):
+
+$$
+\delta\hat q = \tfrac{1}{2}\,\hat q \otimes \begin{pmatrix}0\\u^R_{\text{PID}}\end{pmatrix} \in \mathbb{R}^4
+$$
+
+Renormalize $\hat q \leftarrow \hat q / \|\hat q\|$ after each guided denoising step.
+
+#### A.4.3 Autograd alternative (Method 2 sub-ablation)
+
+Instead of the analytic push-forward, define a scalar energy and backpropagate:
+
+$$
+\mathcal{E}(x_\tau) = \tfrac{1}{2}\Big\|\mathrm{Log}\big(R(\hat q_{t+k})\,(R_t^{\text{real}})^{-1}\big)\Big\|^2
+$$
+
+$$
+\text{guidance} = -\nabla_{x_\tau}\,\mathcal{E}(x_\tau)
+$$
+
+The chain rule through $R(\cdot)$ and $\mathrm{Log}(\cdot)$ returns a correction in ambient $\mathbb{R}^4$ automatically — no hand-derived push-forward needed. Costs one extra backward pass per denoising step. Run via `src/evaluation/eval_rotation_guidance_ablation.py`.
+
+---
+
+### A.5 Mode C — Manifold e(t), Action Correction Only
+
+Score guidance is disabled ($u_{\text{score}} = 0$). The PID signal is routed directly to the action:
+
+$$
+a_t = a^{\text{diffuser}}_t + \underbrace{\kappa \cdot Q \cdot u_{\text{PID}}(t)}_{\Delta a_t}
+$$
+
+where $Q \in \mathbb{R}^{a\_\text{dim} \times \text{lie\_dim}}$ is a per-task projection matrix (defined in `src/correction/action_correction.py`) and $\kappa$ is `kp_action` in the config.
+
+**Physical motivation.** Classical PID control directly computes the control command from error. Mode C recovers this: the diffuser provides the nominal action; the PID residual corrects it toward the actual state. $Q$ is determined by the physical relationship between $q$-space and action-space:
+
+| Task | Mapping |
+|---|---|
+| FetchReach | $e_{\text{pos}}(3) \to \Delta[dx,dy,dz]$; $e_{\text{gripper}}(2) \to \Delta g$ (mean) |
+| Fetch (object) | blend grip+object error onto $[dx,dy,dz]$; gripper as above |
+| Franka Kitchen | $e_{\text{joints}}(9) \to \Delta\text{joint cmds}$ directly |
+| Adroit (Door/Hammer/Pen/Relocate) | joint error block-diagonal; non-actionable dims zeroed |
+| Shadow Hand Manipulate | first 20 joint errors → tendon cmds (approximate) |
+| Shadow HandReach | fingertip positions have no direct tendon map — $Q = 0$ |
+
+**Scope.** Mode C addresses the gap noted in Section 3.2: score guidance modifies the *predicted trajectory* but does not directly modify the *executed action*. Mode C inverts this: it leaves the trajectory prediction intact and corrects the action instead.
+
+---
+
+### A.6 Mode D — Manifold e(t), Score Guidance + Action Correction
+
+Combines B and C. Score guidance runs unmodified; action correction is applied on top:
+
+$$
+a_t = \underbrace{\big(a^{\text{diffuser}}_t \mid \text{guided sampling with } u_{\text{PID}}\big)}_{\text{Mode B}} + \underbrace{\kappa \cdot Q \cdot u_{\text{PID}}(t)}_{\text{Mode C residual}}
+$$
+
+The score guidance shifts the trajectory plan toward the actual state; the action correction ensures the immediately executed action also responds to the error. The two terms use the **same** PID signal, so no additional tuning variable is introduced beyond $\kappa$.
+
+---
+
+### A.7 Evaluation Protocol
+
+Run `src/evaluation/eval_error_mode_ablation.py`. Metrics per mode: task success rate, mean tracking error $\|e(t)\|$, and action smoothness under each Robust-Gymnasium disruption type.
+
+**Minimal claim to validate:** Mode 0 degrades under perturbation; at least one of Modes A–D does not. Report Fetch results first; escalate to dexterous tasks only after Mode B validates the mechanism on Fetch.
+
+---
+
+### A.8 Why Not Full Riemannian Diffusion
+
+Addressed in Section 3.5. Escalate to IGSO(3) noise + manifold score only if Modes B–D both fail to reduce off-manifold drift to an acceptable level on dexterous tasks. Do not escalate preemptively.

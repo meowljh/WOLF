@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Disruption sweep evaluation — Walker2d (all guidance conditions).
+#
+# Usage:
+#   bash scripts/walker_walk/test_diffuser.sh              # unguided (w=0)
+#   bash scripts/walker_walk/test_diffuser.sh 0.3          # guided   (w=0.3)
+#   bash scripts/walker_walk/test_diffuser.sh 0.3 flow_matching
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+
+ARTIFACT_ROOT=${WOLF_ARTIFACT_ROOT:-./artifacts}
+W=${1:-0.0}
+VARIANT=${2:-ddpm}
+
+python -m src.diffuser.test_diffuser \
+    --task                walker_walk \
+    --variant             "$VARIANT" \
+    --checkpoint          "$ARTIFACT_ROOT/walker_walk/diffuser/$VARIANT/best.pt" \
+    --sweep_yaml          src/configs/disruption_sweeps/walker_walk.yaml \
+    --guidance_w          "$W" \
+    --episodes            20 \
+    --warm_start_tau      300 \
+    --num_inference_steps 50 \
+    --k_exec              16 \
+    --save_gif \
+    --rich_gif

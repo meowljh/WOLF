@@ -1,0 +1,135 @@
+# Disruption sweep for Ant evaluation (WOLF locomotion pipeline).
+#
+# Ant-v4: 27-D obs / 8-D action (3-D quadruped; most redundant action space,
+# robust to action noise but sensitive to gravity/wind environment changes).
+#
+# Morphology perturbation uses AntTransfer-v5 with gravity and wind parameters.
+# Defaults: gravity=9.81 (Earth), wind=0.
+# Gravity variations simulate different planet surfaces or load conditions.
+# Wind simulates lateral force disturbances.
+#
+# σ units (action/state): Gaussian std over the respective space.
+env_name: Ant-v4
+
+sweep:
+  # ── Action noise ──────────────────────────────────────────────────────────
+  - name: action_s005
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: action_s010
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: action_s020
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: action_s050
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── State noise ───────────────────────────────────────────────────────────
+  - name: state_s005
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: state_s010
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: state_s020
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: state_s050
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── Morphology: gravity (AntTransfer-v5) ─────────────────────────────────
+  # Low gravity (~Mars): agent must exert more control for same effect
+  - name: morph_gravity_low
+    env_name: AntTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {gravity: 3.72}
+
+  # High gravity (2× Earth): heavier body → different gait timing
+  - name: morph_gravity_high
+    env_name: AntTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {gravity: 19.62}
+
+  # ── Morphology: wind (AntTransfer-v5) ────────────────────────────────────
+  # Light crosswind: constant lateral disturbance
+  - name: morph_wind_light
+    env_name: AntTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {wind: 2.0}
+
+  # Strong crosswind: significant heading disturbance
+  - name: morph_wind_strong
+    env_name: AntTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {wind: 5.0}
+
+  # Gravity + wind combined (hardest transfer)
+  - name: morph_low_grav_wind
+    env_name: AntTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {gravity: 3.72, wind: 2.0}
+
+  # ── Dynamics noise (physics parameter perturbation) ───────────────────────
+  - name: dynamics_s005
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: dynamics_s010
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: dynamics_s020
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: dynamics_s050
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}

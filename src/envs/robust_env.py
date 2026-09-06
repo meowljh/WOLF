@@ -32,17 +32,23 @@ from .disruption_specs import DisruptionSpec, build_robust_args
 class RobustEnv:
     """Thin adapter around a `robust_gymnasium` environment for one fixed `DisruptionSpec`."""
 
-    def __init__(self, spec: DisruptionSpec):
+    def __init__(self, spec: DisruptionSpec, render_mode: str | None = None):
         self.spec = spec
         self.robust_config = build_robust_args(spec)
-        self.env = robust_gym.make(self.robust_config.env_name)
+        make_kwargs = dict(spec.make_kwargs)   # copy so we don't mutate the spec
+        if render_mode is not None:
+            make_kwargs["render_mode"] = render_mode
+        self.env = robust_gym.make(self.robust_config.env_name, **make_kwargs)
 
     def _normalize_obs(self, obs) -> dict:
         if isinstance(obs, dict):
             return obs
-        # robust_gymnasium's Fetch envs return a flat ndarray - the goal lives on
-        # the underlying env instance instead, not in the returned observation.
-        goal = np.asarray(self.env.unwrapped.goal, dtype=np.float64)
+        # Flat ndarray: either a GoalEnv whose goal lives on the env instance
+        # (robust_gymnasium Fetch -v3), or a locomotion env with no goal.
+        try:
+            goal = np.asarray(self.env.unwrapped.goal, dtype=np.float64)
+        except AttributeError:
+            goal = None   # locomotion envs have no goal attribute
         return {"observation": obs, "achieved_goal": None, "desired_goal": goal}
 
     def reset(self, **kwargs):

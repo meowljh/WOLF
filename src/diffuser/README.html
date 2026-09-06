@@ -1,0 +1,1573 @@
+<title>WOLF Diffuser</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root {
+  --bg:         #0c0e14;
+  --surface:    #141620;
+  --surface-2:  #1c1f2e;
+  --border:     #252838;
+  --text:       #dde1f0;
+  --text-muted: #6b7094;
+  --accent:     #4f8ef0;
+  --accent-dim: rgba(79,142,240,.12);
+  --green:      #43c78a;
+  --green-dim:  rgba(67,199,138,.10);
+  --amber:      #f0a030;
+  --amber-dim:  rgba(240,160,48,.10);
+  --red:        #e06060;
+  --code-bg:    #10121a;
+  --tag-bg:     #1e2233;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg:         #f4f5f9;
+    --surface:    #ffffff;
+    --surface-2:  #eef0f6;
+    --border:     #d4d8e8;
+    --text:       #1a1c2a;
+    --text-muted: #6b7094;
+    --accent:     #2e6de0;
+    --accent-dim: rgba(46,109,224,.09);
+    --green:      #1ea870;
+    --green-dim:  rgba(30,168,112,.09);
+    --amber:      #c07010;
+    --amber-dim:  rgba(192,112,16,.09);
+    --red:        #c03030;
+    --code-bg:    #eaecf4;
+    --tag-bg:     #e2e5f0;
+  }
+}
+:root[data-theme="light"] {
+  --bg:         #f4f5f9;
+  --surface:    #ffffff;
+  --surface-2:  #eef0f6;
+  --border:     #d4d8e8;
+  --text:       #1a1c2a;
+  --text-muted: #6b7094;
+  --accent:     #2e6de0;
+  --accent-dim: rgba(46,109,224,.09);
+  --green:      #1ea870;
+  --green-dim:  rgba(30,168,112,.09);
+  --amber:      #c07010;
+  --amber-dim:  rgba(192,112,16,.09);
+  --red:        #c03030;
+  --code-bg:    #eaecf4;
+  --tag-bg:     #e2e5f0;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Top nav bar ─────────────────────────────────────────── */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 0 2rem;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  height: 48px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar::-webkit-scrollbar { display: none; }
+.topbar-title {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+  letter-spacing: .02em;
+  flex-shrink: 0;
+}
+.topbar-sep { color: var(--border); flex-shrink: 0; }
+.topbar a {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color .15s;
+  flex-shrink: 0;
+}
+.topbar a:hover { color: var(--text); }
+
+/* ── Main layout ─────────────────────────────────────────── */
+.page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 3rem 2rem 6rem;
+}
+
+/* ── Typography ──────────────────────────────────────────── */
+h1, h2, h3, h4 {
+  font-family: 'IBM Plex Mono', monospace;
+  font-weight: 600;
+  text-wrap: balance;
+  line-height: 1.25;
+  margin: 0;
+}
+h1 {
+  font-size: clamp(1.6rem, 4vw, 2.2rem);
+  letter-spacing: -.02em;
+  color: var(--text);
+}
+h2 {
+  font-size: 1.1rem;
+  letter-spacing: .01em;
+  color: var(--text);
+  margin-top: 3.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: .5rem;
+  border-bottom: 1px solid var(--border);
+}
+h3 {
+  font-size: .9rem;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-top: 2rem;
+  margin-bottom: .75rem;
+}
+h4 {
+  font-size: .9rem;
+  color: var(--text);
+  margin-top: 1.25rem;
+  margin-bottom: .4rem;
+}
+p { margin: 0 0 .9rem; max-width: 65ch; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+strong { font-weight: 500; color: var(--text); }
+
+/* ── Header block ────────────────────────────────────────── */
+.hero {
+  margin-bottom: 3rem;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--border);
+}
+.hero-eyebrow {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: .75rem;
+}
+.hero-sub {
+  color: var(--text-muted);
+  font-size: .95rem;
+  margin-top: .75rem;
+  max-width: 58ch;
+}
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-top: 1.25rem;
+}
+.badge {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11.5px;
+  padding: .25rem .65rem;
+  border-radius: 3px;
+  background: var(--tag-bg);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+/* ── Code ────────────────────────────────────────────────── */
+code, kbd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .82em;
+  background: var(--code-bg);
+  color: var(--text);
+  padding: .15em .4em;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+pre {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1.1rem 1.25rem;
+  overflow-x: auto;
+  line-height: 1.6;
+  margin: .9rem 0;
+  color: var(--text);
+}
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
+.kw  { color: #9b8ef8; }
+.str { color: var(--green); }
+.cmt { color: var(--text-muted); font-style: italic; }
+.num { color: var(--amber); }
+
+/* ── Math blocks ─────────────────────────────────────────── */
+.math-block {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--border);
+  padding: .9rem 1.1rem;
+  border-radius: 0 6px 6px 0;
+  margin: .75rem 0;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--text);
+  line-height: 1.8;
+}
+
+/* ── Variant cards ───────────────────────────────────────── */
+.variant-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 2rem;
+}
+.variant-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem;
+  position: relative;
+  overflow: hidden;
+}
+.variant-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+}
+.variant-card.baseline::before { background: var(--accent); }
+.variant-card.fm::before       { background: var(--green); }
+.variant-card.igso3::before    { background: var(--amber); }
+
+.vc-label {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin-bottom: .4rem;
+}
+.baseline .vc-label { color: var(--accent); }
+.fm       .vc-label { color: var(--green); }
+.igso3    .vc-label { color: var(--amber); }
+
+.vc-name {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: .6rem;
+}
+.vc-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  margin: 0;
+}
+.vc-tag {
+  display: inline-block;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  padding: .15rem .5rem;
+  border-radius: 3px;
+  margin-top: .75rem;
+}
+.baseline .vc-tag { background: var(--accent-dim); color: var(--accent); }
+.fm       .vc-tag { background: var(--green-dim);  color: var(--green); }
+.igso3    .vc-tag { background: var(--amber-dim);  color: var(--amber); }
+
+/* ── Comparison table ────────────────────────────────────── */
+.comp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  margin: 1rem 0 2rem;
+  overflow-x: auto;
+  display: block;
+}
+.comp-table th {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  text-align: left;
+  padding: .6rem .9rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.comp-table td {
+  padding: .6rem .9rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: top;
+}
+.comp-table tr:last-child td { border-bottom: none; }
+.comp-table tr:hover td { background: var(--surface-2); }
+.comp-table .row-head {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tag-ddpm  { color: var(--accent); }
+.tag-fm    { color: var(--green); }
+.tag-igso3 { color: var(--amber); }
+
+/* ── File tree ───────────────────────────────────────────── */
+.file-tree {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem 1.25rem;
+  line-height: 2;
+  margin: .75rem 0;
+  overflow-x: auto;
+}
+.ft-dir  { color: var(--accent); }
+.ft-file { color: var(--text); }
+.ft-new  { color: var(--green); }
+.ft-cmt  { color: var(--text-muted); }
+
+/* ── Callout ─────────────────────────────────────────────── */
+.callout {
+  background: var(--surface);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  padding: .85rem 1.1rem;
+  margin: 1rem 0;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+.callout strong { color: var(--text); }
+.callout.warn { border-left-color: var(--amber); }
+.callout.note { border-left-color: var(--green); }
+
+/* ── Step list ───────────────────────────────────────────── */
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: .75rem 0 1.5rem;
+  counter-reset: steps;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+}
+.steps li {
+  counter-increment: steps;
+  display: flex;
+  gap: .9rem;
+  align-items: flex-start;
+  font-size: 14px;
+}
+.steps li::before {
+  content: counter(steps);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-dim);
+  border: 1px solid rgba(79,142,240,.25);
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: .1rem;
+}
+
+/* ── Output layout ───────────────────────────────────────── */
+.output-box {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem 1.25rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  line-height: 2;
+  margin: .75rem 0;
+}
+.ob-dir  { color: var(--accent); }
+.ob-file { color: var(--text); }
+.ob-cmt  { color: var(--text-muted); font-style: italic; }
+.ob-best { color: var(--green); }
+.ob-ckpt { color: var(--amber); }
+</style>
+
+<!-- TOP NAV -->
+<nav class="topbar">
+  <span class="topbar-title">src/diffuser</span>
+  <span class="topbar-sep">│</span>
+  <a href="#overview">Overview</a>
+  <a href="#variants">Variants</a>
+  <a href="#math">Math</a>
+  <a href="#training">Training</a>
+  <a href="#outputs">Outputs</a>
+  <a href="#files">Files</a>
+  <a href="#inference">Inference</a>
+  <a href="#guidance">Guidance</a>
+</nav>
+
+<div class="page">
+
+  <!-- HERO -->
+  <div class="hero" id="overview">
+    <div class="hero-eyebrow">WOLF · Diffuser Module</div>
+    <h1>Trajectory Diffuser</h1>
+    <p class="hero-sub">
+      A DiT-style joint state-action trajectory denoiser trained on successful episodes.
+      Three training variants — flat DDPM, Flow Matching, and SM+IGSO(3) — share a
+      single model architecture and differ only in how the training distribution is constructed.
+    </p>
+    <div class="badge-row">
+      <span class="badge">DiT · adaLN-Zero</span>
+      <span class="badge">dual z conditioning</span>
+      <span class="badge">x0-parameterization</span>
+      <span class="badge">horizon H planning</span>
+      <span class="badge">product manifold</span>
+      <span class="badge">3 ablation variants</span>
+    </div>
+  </div>
+
+  <!-- MODEL -->
+  <h2 id="variants">Architecture</h2>
+  <p>
+    <code>TrajectoryDiffuser</code> is a <strong>Diffusion Transformer (DiT)</strong>:
+    a stack of <code>AdaLNBlock</code> self-attention layers conditioned on
+    (diffusion timestep τ, current observation z<sub>t</sub>).
+    It always operates in the <strong>ambient state space</strong> ℝ<sup>step_dim</sup>,
+    where <code>step_dim = q_ambient_dim + action_dim</code>.
+    SO(3) components (unit quaternions) are stored as flat ℝ⁴ — manifold structure is
+    applied during training (loss construction) and test-time guidance, never inside the model.
+  </p>
+
+  <div class="math-block">f_theta( x_tau, tau, z_t )  →  ℝ^(H × step_dim)
+
+x_tau  : (batch, H, step_dim)   — noised trajectory
+tau    : (batch,)                — diffusion timestep, integer in [0, T-1]
+z_t    : (batch, obs_dim)        — normalized current observation
+output : (batch, H, step_dim)    — predicted x₀ (DDPM) | noise (IGSO3) | velocity (FM)</div>
+
+  <h3>Dual z<sub>t</sub> Conditioning</h3>
+  <p>
+    z<sub>t</sub> conditions the model via two complementary paths that solve different problems:
+  </p>
+  <table class="comp-table">
+    <thead>
+      <tr><th>Path</th><th>Mechanism</th><th>How it works</th><th>Why it's needed</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>AdaLN</strong> (primary)</td>
+        <td><code>z_cond_mlp(z_t)</code> added to <code>time_mlp(τ)</code></td>
+        <td>Direct shift/scale of every token at every block: <code>x = x·(1+scale) + shift</code></td>
+        <td>
+          <strong>Direct gradient path.</strong> No attention routing needed. Same mechanism
+          that makes τ conditioning reliable from epoch 1. z_t immediately affects every
+          output token without requiring the model to first learn which tokens to attend to.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Token prepend</strong> (supplementary)</td>
+        <td><code>obs_proj(z_t)</code> → n_obs_tokens context tokens prepended to sequence</td>
+        <td>Self-attention: trajectory tokens can attend to obs tokens for richer key-value interactions</td>
+        <td>
+          <strong>Richer representation.</strong> Allows trajectory tokens to selectively query
+          different aspects of the observation. Complementary to AdaLN — where AdaLN gives
+          global modulation, attention gives token-level selective access.
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Why AdaLN is the primary path.</strong>
+    Token prepend alone is an <em>indirect</em> path: z<sub>t</sub> information sits in obs_tokens,
+    but trajectory tokens only access it if attention weights learn to route there.
+    Early in training, attention is near-uniform so goal signal is diluted.
+    AdaLN bypasses this: z<sub>t</sub> directly modulates every layer norm regardless of
+    attention weights — the same reason DiT uses AdaLN for class conditioning rather than
+    cross-attention to a class token.
+  </div>
+
+  <h3>Three Training Variants</h3>
+  <div class="variant-grid">
+    <div class="variant-card baseline">
+      <div class="vc-label">Baseline</div>
+      <div class="vc-name">Flat DDPM</div>
+      <p class="vc-desc">
+        Standard variance-preserving DDPM over Euclidean ℝ<sup>step_dim</sup>.
+        All dimensions, including quaternion slices, treated as ordinary reals.
+        Existing <code>guided_sampler.py</code> used at inference.
+      </p>
+      <div class="vc-tag">--variant ddpm</div>
+    </div>
+    <div class="variant-card fm">
+      <div class="vc-label">Variant B</div>
+      <div class="vc-name">Flow Matching + SO(3)</div>
+      <p class="vc-desc">
+        Optimal-Transport FM for Euclidean dims; Riemannian FM (slerp geodesics)
+        for SO(3) slices. Model predicts <em>velocity</em>, not noise.
+        ODE inference via <code>flow_sampler.py</code>.
+      </p>
+      <div class="vc-tag">--variant flow_matching</div>
+    </div>
+    <div class="variant-card igso3">
+      <div class="vc-label">Variant A</div>
+      <div class="vc-name">SM + IGSO(3)</div>
+      <p class="vc-desc">
+        DDPM for Euclidean dims; Lie-algebra Gaussian (geometric DDPM) for SO(3) slices.
+        Model predicts ambient noise. Existing DDPM reverse step + renormalization at inference.
+      </p>
+      <div class="vc-tag">--variant igso3</div>
+    </div>
+  </div>
+
+  <!-- MATH -->
+  <h2 id="math">Forward Process by Variant</h2>
+  <p>
+    The model architecture is <strong>identical across all three variants</strong>.
+    Only the training data construction changes: how x_t is generated from clean x₀,
+    and what target the model must predict.
+  </p>
+
+  <table class="comp-table">
+    <thead>
+      <tr>
+        <th>Property</th>
+        <th class="tag-ddpm">DDPM (baseline)</th>
+        <th class="tag-fm">Flow Matching (B)</th>
+        <th class="tag-igso3">SM+IGSO(3) (A)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="row-head">Time range</td>
+        <td>τ ∈ {0…T-1}  discrete</td>
+        <td>t ∈ (0, 1)  continuous</td>
+        <td>τ ∈ {0…T-1}  discrete</td>
+      </tr>
+      <tr>
+        <td class="row-head">Euclidean forward</td>
+        <td>√ᾱ·x₀ + σ·ε</td>
+        <td>(1−t)·x_noise + t·x₀</td>
+        <td>√ᾱ·x₀ + σ·ε</td>
+      </tr>
+      <tr>
+        <td class="row-head">SO(3) forward</td>
+        <td>(same, ignores manifold)</td>
+        <td>slerp(q_noise, q₀, t)</td>
+        <td>q₀ ⊗ exp(σ·ω), ω~N(0,I₃)</td>
+      </tr>
+      <tr>
+        <td class="row-head">Euclidean target</td>
+        <td>x₀ ∈ ℝⁿ  <span style="font-size:11px;color:var(--text-muted)">(x0-param)</span></td>
+        <td>x₀ − x_noise ∈ ℝⁿ</td>
+        <td>ε ∈ ℝⁿ</td>
+      </tr>
+      <tr>
+        <td class="row-head">SO(3) target</td>
+        <td>(same, ignores manifold)</td>
+        <td>push_fwd(x_t, Log_{x_t}(q₀)/(1−t))</td>
+        <td>push_fwd(q₀, ω)</td>
+      </tr>
+      <tr>
+        <td class="row-head">Loss form</td>
+        <td>MSE in ℝ^step_dim</td>
+        <td>MSE in ℝ^step_dim</td>
+        <td>MSE in ℝ^step_dim</td>
+      </tr>
+      <tr>
+        <td class="row-head">Inference</td>
+        <td>DDPM ancestral (SDE)</td>
+        <td>Euler ODE (deterministic)</td>
+        <td>DDPM + quat renorm</td>
+      </tr>
+      <tr>
+        <td class="row-head">SO(3) complexity</td>
+        <td>none</td>
+        <td>slerp + Log map (trivial)</td>
+        <td>geometric noise (simple)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>DDPM x0-Parameterization</h3>
+  <p>
+    The DDPM baseline uses <strong>x0-prediction</strong> (Diffusion Policy, Chi et al. 2023)
+    instead of the classical ε-prediction. The model directly predicts the clean trajectory x₀:
+  </p>
+  <div class="math-block"><span class="cmt">// Forward process (unchanged)</span>
+x_τ = √ᾱ_τ · x₀ + √(1−ᾱ_τ) · ε,    ε ~ N(0, I)
+
+<span class="cmt">// Loss: model predicts x₀ directly, not ε</span>
+L = E_τ [ ‖ x₀ − f_θ(x_τ, τ, z_t) ‖² ]
+
+<span class="cmt">// Inference: convert x₀_pred → ε_equiv for DDPM/DDIM reverse steps</span>
+ε_equiv = (x_τ − √ᾱ_τ · x₀_pred) / √(1−ᾱ_τ)    <span class="cmt">← Tweedie rearranged</span></div>
+
+  <div class="callout note">
+    <strong>Why x0-prediction, not ε-prediction?</strong>
+    With ε-prediction at high noise levels (τ ≈ T), x_τ ≈ pure noise and the optimal ε̂ is
+    goal-independent — the model can minimize loss by ignoring z<sub>t</sub>.
+    With x0-prediction, the target is always the <em>complete clean trajectory</em> x₀,
+    which is always goal-conditioned. Every noise level produces a gradient that requires
+    the model to use z<sub>t</sub>, giving a uniformly strong conditioning signal across the full
+    diffusion process.
+  </div>
+
+  <h3>Flow Matching SO(3) Target — derivation</h3>
+  <div class="math-block"><span class="cmt">// x_t lives on the geodesic from q_noise to q₀</span>
+x_t     = slerp(q_noise, q₀, t)
+
+<span class="cmt">// geodesic velocity at x_t (tangent vector ∈ ℝ³)</span>
+u_lie   = Log_{x_t}(q₀) / (1 − t)
+
+<span class="cmt">// pushed to ambient ℝ⁴ via quaternion kinematics  q̇ = ½q ⊗ ω</span>
+u_target = ½ · x_t ⊗ (0, u_lie)    <span class="cmt">← model learns this 4-vector</span></div>
+
+  <h3>IGSO(3) Geometric Noise — derivation</h3>
+  <div class="math-block"><span class="cmt">// Lie-algebra Gaussian (approximates IGSO(3) heat kernel)</span>
+ω       ~ N(0, σ_τ² · I₃)           <span class="cmt">← tangent-space noise</span>
+δq      = exp(ω)                     <span class="cmt">← axis-angle to quaternion</span>
+q_τ     = q₀ ⊗ δq                   <span class="cmt">← geometric perturbation</span>
+
+<span class="cmt">// target: ambient representation of ω</span>
+target  = ½ · q₀ ⊗ (0, ω)          <span class="cmt">← push_forward(q₀, ω)</span></div>
+
+  <div class="callout note">
+    <strong>Why both SO(3) variants need the same manifold primitives</strong><br>
+    Both require <em>slerp</em> (FM: interpolation) or <em>exp</em>/<em>log</em> (IGSO(3): noise + target).
+    The implementation cost differs: FM needs only <code>slerp + log</code> (already in
+    <code>manifold_ops.py</code>), while exact IGSO(3) via Wigner D-matrix series would need
+    50–100 terms per sample. The Lie-algebra Gaussian used here is indistinguishable at
+    moderate noise levels.
+  </div>
+
+  <!-- TRAINING -->
+  <h2 id="training">Training</h2>
+  <h3>Prerequisites</h3>
+  <ol class="steps">
+    <li>Train SAC+HER expert policies (<code>bash scripts/{task}/train.sh</code>)</li>
+    <li>Collect dataset of <em>successful</em> episodes (<code>bash scripts/{task}/collect.sh</code>)
+        → <code>artifacts/{task}/diffuser_data.h5</code></li>
+    <li>Run diffuser training (below)</li>
+  </ol>
+
+  <h3>Running a Variant</h3>
+  <pre><code><span class="cmt"># Baseline DDPM</span>
+bash scripts/fetch_push/train_diffuser.sh ddpm
+
+<span class="cmt"># Variant B: Flow Matching + Riemannian SO(3)</span>
+bash scripts/fetch_push/train_diffuser.sh flow_matching
+
+<span class="cmt"># Variant A: SM + geometric IGSO(3) noise</span>
+bash scripts/fetch_push/train_diffuser.sh igso3
+
+<span class="cmt"># Or directly with custom output dir:</span>
+python -m src.diffuser.train_diffuser \
+    --dataset  artifacts/fetch_push/diffuser_data.h5 \
+    --task     fetch_push \
+    --variant  flow_matching \
+    --num_epochs 200 \
+    --save_freq  10</code></pre>
+
+  <h3>CLI Arguments</h3>
+  <table class="comp-table">
+    <thead>
+      <tr><th>Argument</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>--dataset</code></td><td><em>required</em></td><td>Path to <code>.h5</code> from <code>collect_diffuser_dataset.py</code></td></tr>
+      <tr><td><code>--task</code></td><td><em>required</em></td><td>Task name — determines manifold config and output dir</td></tr>
+      <tr><td><code>--variant</code></td><td><code>ddpm</code></td><td><code>ddpm</code> | <code>flow_matching</code> | <code>igso3</code></td></tr>
+      <tr><td><code>--config</code></td><td><code>src/configs/diffuser/default.yaml</code></td><td>Architecture + base hyperparameters</td></tr>
+      <tr><td><code>--output_dir</code></td><td><code>artifacts/{task}/diffuser/{variant}/</code></td><td>Override output directory</td></tr>
+      <tr><td><code>--num_epochs</code></td><td>from config (100)</td><td>Override epoch count</td></tr>
+      <tr><td><code>--lr</code></td><td>from config (3e-4)</td><td>Override learning rate</td></tr>
+      <tr><td><code>--save_freq</code></td><td>10</td><td>Save periodic checkpoint every N epochs</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Manifold Config (SO(3) task support)</h3>
+  <p>
+    The <code>--task</code> argument is looked up in <code>training/manifold_config.py</code>
+    to determine which slices of <code>step_dim</code> are SO(3) quaternion components.
+    Fetch tasks are all-Euclidean and all three variants produce valid (if equivalent for Euclidean)
+    training objectives. Shadow Hand tasks have an SO(3) component at <code>step[27:31]</code>
+    (object quaternion) where FM and IGSO(3) differ meaningfully from DDPM.
+  </p>
+  <table class="comp-table">
+    <thead>
+      <tr><th>Task</th><th>q_dim</th><th>a_dim</th><th>SO(3) slice</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>fetch_*</td><td>5</td><td>4</td><td class="tag-ddpm">— all Euclidean</td></tr>
+      <tr><td>shadow_hand_*</td><td>31</td><td>20</td><td class="tag-amber">step[27:31]  (obj_quat)</td></tr>
+      <tr><td>franka_kitchen</td><td>30</td><td>9</td><td class="tag-ddpm">— TODO</td></tr>
+      <tr><td>adroit_*</td><td>30–30</td><td>24</td><td class="tag-ddpm">— all Euclidean</td></tr>
+    </tbody>
+  </table>
+
+  <!-- OUTPUTS -->
+  <h2 id="outputs">Output Structure</h2>
+  <div class="output-box">
+<span class="ob-dir">artifacts/{task}/diffuser/{variant}/</span>
+  <span class="ob-best">best.pt</span>              <span class="ob-cmt">← lowest val_loss checkpoint (use for deployment)</span>
+  <span class="ob-file">final.pt</span>             <span class="ob-cmt">← last epoch</span>
+  <span class="ob-ckpt">ckpt_epoch_0010.pt</span>   <span class="ob-cmt">← periodic (every --save_freq epochs)</span>
+  <span class="ob-ckpt">ckpt_epoch_0020.pt</span>
+  <span class="ob-file">train_log.csv</span>        <span class="ob-cmt">← epoch, train_loss, val_loss</span></div>
+
+  <p>Checkpoint keys:</p>
+  <pre><code>{
+  <span class="str">"variant"</span>:                  <span class="str">"ddpm"</span>,
+  <span class="str">"prediction_type"</span>:          <span class="str">"x0"</span>,           <span class="cmt">// "x0" (default) or "eps" (legacy)</span>
+  <span class="str">"state_dict"</span>:               ...,
+  <span class="str">"epoch"</span>:                    <span class="num">80</span>,
+  <span class="str">"horizon"</span>:                  <span class="num">16</span>,
+  <span class="str">"obs_dim"</span>:                  <span class="num">13</span>,
+  <span class="str">"q_ambient_dim"</span>:            <span class="num">5</span>,
+  <span class="str">"action_dim"</span>:               <span class="num">4</span>,
+  <span class="str">"hidden_dim"</span>:               <span class="num">256</span>,
+  <span class="str">"depth"</span>:                    <span class="num">4</span>,
+  <span class="str">"num_heads"</span>:                <span class="num">4</span>,
+  <span class="str">"num_diffusion_timesteps"</span>:  <span class="num">1000</span>,
+  <span class="str">"noise_schedule"</span>:           <span class="str">"cosine"</span>,
+  <span class="str">"normalizer_mean"</span>:          [...],          <span class="cmt">// x0 trajectory normalizer</span>
+  <span class="str">"normalizer_std"</span>:           [...],
+  <span class="str">"z_input_normalizer_mean"</span>:  [...],          <span class="cmt">// z_t input normalizer (zero-mean/unit-std)</span>
+  <span class="str">"z_input_normalizer_std"</span>:   [...]
+}</code></pre>
+
+  <h3>Loading</h3>
+  <pre><code><span class="kw">from</span> src.diffuser.train_diffuser <span class="kw">import</span> load_diffuser
+
+<span class="cmt"># Full unpack — 9 elements when return_variant=True, return_normalizer=True</span>
+(model, schedule, variant,
+ norm_mean, norm_std, so3_norms,
+ z_input_norm_mean, z_input_norm_std,
+ prediction_type) = load_diffuser(
+    <span class="str">"artifacts/fetch_reach/diffuser/ddpm/best.pt"</span>,
+    return_variant=<span class="kw">True</span>,
+    return_normalizer=<span class="kw">True</span>,
+)
+<span class="cmt"># prediction_type: "x0" for new checkpoints, "eps" for old (backward compat default)</span>
+<span class="cmt"># z_input_norm_mean/std: None for old checkpoints without z normalization</span>
+
+<span class="cmt"># Minimal load — just model + schedule</span>
+model, schedule = load_diffuser(<span class="str">"..."</span>)</code></pre>
+
+  <!-- FILES -->
+  <h2 id="files">Module Files</h2>
+  <div class="file-tree">
+<span class="ft-dir">src/diffuser/</span>
+  <span class="ft-dir">training/</span>              <span class="ft-cmt">← training-side logic (NEW)</span>
+    <span class="ft-new">manifold_ops.py</span>        <span class="ft-cmt">  PyTorch SO(3) ops: slerp, log, push_fwd, pull_back, exp_step</span>
+    <span class="ft-new">manifold_config.py</span>     <span class="ft-cmt">  Task→manifold registry (SO(3) slice specs per task)</span>
+    <span class="ft-new">ddpm_loss.py</span>           <span class="ft-cmt">  Baseline DDPM loss (flat Euclidean)</span>
+    <span class="ft-new">flow_matching_loss.py</span>  <span class="ft-cmt">  FM loss with Riemannian slerp for SO(3) slices</span>
+    <span class="ft-new">igso3_loss.py</span>          <span class="ft-cmt">  SM + geometric noise loss for SO(3) slices</span>
+  <span class="ft-dir">sampling/</span>              <span class="ft-cmt">← inference samplers (NEW)</span>
+    <span class="ft-new">flow_sampler.py</span>        <span class="ft-cmt">  FM ODE Euler integrator with Riemannian Exp map</span>
+  <span class="ft-dir">modules/</span>               <span class="ft-cmt">← model architecture (unchanged)</span>
+    <span class="ft-file">trajectory_diffusion.py</span>  <span class="ft-cmt">TrajectoryDiffuser: DiT + dual z conditioning (AdaLN + token prepend)</span>
+    <span class="ft-file">noise_schedule.py</span>        <span class="ft-cmt">NoiseSchedule: cosine β schedule, sigma(τ)</span>
+  <span class="ft-file">train_diffuser.py</span>      <span class="ft-cmt">← CLI entry point + load_diffuser() (UPDATED)</span></div>
+
+  <h3>Key Functions Reference</h3>
+  <table class="comp-table">
+    <thead>
+      <tr><th>Function</th><th>File</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>ddpm_loss(model, schedule, x0, z_t, prediction_type="x0")</code></td>
+        <td><code>training/ddpm_loss.py</code></td>
+        <td>x0-prediction MSE (default) or ε-prediction MSE (legacy <code>prediction_type="eps"</code>)</td>
+      </tr>
+      <tr>
+        <td><code>fm_loss(model, x0, z_t, manifold_cfg)</code></td>
+        <td><code>training/flow_matching_loss.py</code></td>
+        <td>FM velocity-field MSE with slerp for SO(3)</td>
+      </tr>
+      <tr>
+        <td><code>igso3_loss(model, schedule, x0, z_t, manifold_cfg)</code></td>
+        <td><code>training/igso3_loss.py</code></td>
+        <td>Geometric DDPM MSE with Lie-algebra noise for SO(3)</td>
+      </tr>
+      <tr>
+        <td><code>flow_sample(model, z_t, manifold_cfg, num_steps, guidance_traj, w)</code></td>
+        <td><code>sampling/flow_sampler.py</code></td>
+        <td>FM ODE Euler integration; slerp-based SO(3) guidance when guidance_traj supplied</td>
+      </tr>
+      <tr>
+        <td><code>guided_sample(model, schedule, z_t, ..., prediction_type="x0")</code></td>
+        <td><code>correction/guided_sampler.py</code></td>
+        <td>DDPM + PID guidance; converts x₀_pred → ε_equiv internally when <code>prediction_type="x0"</code></td>
+      </tr>
+      <tr>
+        <td><code>get_manifold_config(task)</code></td>
+        <td><code>training/manifold_config.py</code></td>
+        <td>Returns SO(3) slice specs for a task name</td>
+      </tr>
+      <tr>
+        <td><code>load_diffuser(path, device, return_variant, return_normalizer)</code></td>
+        <td><code>train_diffuser.py</code></td>
+        <td>Load checkpoint; returns up to 9 elements including z_input normalizers and prediction_type; backward-compat with old format</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- INFERENCE -->
+  <h2 id="inference">Inference Notes</h2>
+  <h4>Which sampler to use with which variant?</h4>
+  <table class="comp-table">
+    <thead>
+      <tr><th>Variant</th><th>Sampler</th><th>Guidance</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="tag-ddpm">ddpm</td>
+        <td><code>correction/guided_sampler.py</code></td>
+        <td>Full PID guidance supported</td>
+      </tr>
+      <tr>
+        <td class="tag-igso3">igso3</td>
+        <td><code>correction/guided_sampler.py</code> + quat renorm</td>
+        <td>PID guidance supported; DDPM reverse step + renormalize SO(3) slices</td>
+      </tr>
+      <tr>
+        <td class="tag-fm">flow_matching</td>
+        <td><code>diffuser/sampling/flow_sampler.py</code></td>
+        <td>Slerp-based SO(3) guidance via <code>guidance_traj</code> + <code>w</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout note">
+    <strong>FM guidance uses slerp, not additive Lie-algebra.</strong>
+    At each Euler step the Tweedie-predicted final state is blended toward
+    the target before the step is taken.  For SO(3) slices the blend happens
+    in quaternion space (slerp on S³), preserving ‖q‖=1 and avoiding
+    overshoot for large corrections — not in the tangent ω-space.
+    See <a href="#guidance">Guidance</a> for the full derivation.
+  </div>
+
+  <h4>Loading and running FM inference</h4>
+  <pre><code><span class="kw">from</span> src.diffuser.train_diffuser <span class="kw">import</span> load_diffuser
+<span class="kw">from</span> src.diffuser.sampling.flow_sampler <span class="kw">import</span> flow_sample
+<span class="kw">from</span> src.diffuser.training.manifold_config <span class="kw">import</span> get_manifold_config
+<span class="kw">import</span> torch
+
+model, _, variant = load_diffuser(<span class="str">"artifacts/fetch_push/diffuser/flow_matching/best.pt"</span>,
+                                   return_variant=<span class="kw">True</span>)
+manifold_cfg = get_manifold_config(<span class="str">"fetch_push"</span>)
+
+z_obs = torch.zeros(<span class="num">1</span>, <span class="num">10</span>)
+
+<span class="cmt"># Unguided</span>
+trajectory = flow_sample(model, z_obs, manifold_cfg, num_steps=<span class="num">100</span>)
+
+<span class="cmt"># Guided toward target_traj (B, H, step_dim)</span>
+trajectory = flow_sample(model, z_obs, manifold_cfg, num_steps=<span class="num">100</span>,
+                         guidance_traj=target_traj, w=<span class="num">0.3</span>)
+<span class="cmt"># first action: trajectory[0, 0, q_dim:]</span></code></pre>
+
+  <!-- GUIDANCE -->
+  <h2 id="guidance">Guidance: FM vs DDPM</h2>
+  <p>
+    Both DDPM and FM support PID-style guidance, but the mechanism differs because
+    FM is a deterministic ODE (no noise injection to self-correct guidance errors).
+  </p>
+
+  <h3>Why slerp, not additive ω</h3>
+  <p>
+    On SO(3), there are two places to add a correction: (a) in the tangent space
+    ℝ³ (angular velocity addition), or (b) in quaternion space via slerp.
+    While tangent-space addition is valid for infinitesimal steps (BCH cross-terms
+    are O(dt²)), slerp-based blending is strictly correct for any guidance magnitude
+    and is the natural SO(3) operation.
+  </p>
+  <table class="comp-table">
+    <thead>
+      <tr>
+        <th>Property</th>
+        <th class="tag-ddpm">DDPM (ε modification)</th>
+        <th class="tag-fm">FM (velocity blending)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="row-head">Guidance target</td>
+        <td>ε̃ = ε − σ_τ · w · g</td>
+        <td>ṽ = (1−w)·v + w·(x_target − x_t)/(1−t)</td>
+      </tr>
+      <tr>
+        <td class="row-head">SO(3) operation</td>
+        <td>ambient ℝ⁴ (ignores manifold)</td>
+        <td>slerp on S³ (preserves ‖q‖=1)</td>
+      </tr>
+      <tr>
+        <td class="row-head">Guidance scale</td>
+        <td>σ_τ — unbounded near T</td>
+        <td>(1−t) — bounded, monotone ↓ to 0</td>
+      </tr>
+      <tr>
+        <td class="row-head">Error correction</td>
+        <td>noise injection dilutes past errors</td>
+        <td>errors accumulate (ODE); re-plan each step</td>
+      </tr>
+      <tr>
+        <td class="row-head">w=1 behavior</td>
+        <td>strong push at high noise</td>
+        <td>Tweedie prediction replaced by target exactly</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>FM SO(3) guidance derivation</h3>
+  <div class="math-block"><span class="cmt">// At Euler step i, current rotation q_t on S³</span>
+<span class="cmt">// Model predicts 4-vector v[..., sl]; pull back to tangent ℝ³</span>
+ω_pred   = pull_back(q_t, v[...,sl])         <span class="cmt">← (B, H, 3)</span>
+
+<span class="cmt">// Tweedie: predicted final rotation (geodesic extrapolation)</span>
+q̂₁       = Exp_{q_t}(ω_pred · (1−t))
+
+<span class="cmt">// Blend on S³ toward target — slerp, not ω-space addition</span>
+q̃₁       = slerp(q̂₁, q_target, w)           <span class="cmt">← S³ interpolation</span>
+
+<span class="cmt">// Recompute guided velocity: Log map from q_t to blended target</span>
+ω_guided = Log_{q_t}(q̃₁) / (1−t)
+
+<span class="cmt">// Euler step (same code path as unguided)</span>
+q_{t+dt} = Exp_{q_t}(ω_guided · dt)          <span class="cmt">← ‖q‖ = 1 guaranteed</span></div>
+
+  <div class="callout">
+    <strong>Round-trip consistency.</strong>
+    <code>_apply_guidance</code> stores <code>push_forward(q_t, ω_guided)</code> back into
+    <code>v[...,sl]</code>.  The subsequent Euler step pulls it back via
+    <code>pull_back(q_t, v[...,sl])</code>, recovering ω_guided exactly.
+    No special-casing of SO(3) slices is needed in the Euler loop itself.
+  </div>
+
+  <!-- VISUAL COMPARISON -->
+  <h3 style="margin-top:2.5rem">Visual Comparison</h3>
+  <p>All three panels show the same task: guide a diffusion trajectory from a noisy
+  source to a target rotation on S¹ (2D cross-section of S²). At the midpoint of
+  sampling the guidance mechanism is highlighted.</p>
+
+  <div id="gviz-wrap">
+    <div class="gviz-row">
+      <div class="gviz-panel">
+        <div class="gviz-title tag-ddpm">SM + Euclidean</div>
+        <canvas id="gv-euc" width="220" height="265"></canvas>
+        <p class="gviz-cap">Path can leave S²; correction is a straight ℝ³ vector that cuts through the sphere interior</p>
+      </div>
+      <div class="gviz-panel">
+        <div class="gviz-title tag-igso3">SM + SO(3)</div>
+        <canvas id="gv-so3" width="220" height="265"></canvas>
+        <p class="gviz-cap">Path stays on S²; correction is a rotation arc; noise injection self-corrects wrong guidance</p>
+      </div>
+      <div class="gviz-panel">
+        <div class="gviz-title tag-fm">FM + SO(3)</div>
+        <canvas id="gv-fm" width="220" height="265"></canvas>
+        <p class="gviz-cap">Smooth ODE path; Tweedie → slerp correction on S²; deterministic, errors accumulate</p>
+      </div>
+    </div>
+    <div class="gviz-footer">
+      <span class="gviz-leg"><span class="gviz-dot" style="background:var(--text-muted)"></span>trajectory</span>
+      <span class="gviz-leg"><span class="gviz-dot" style="background:var(--amber)"></span>Tweedie x̂₁</span>
+      <span class="gviz-leg"><span class="gviz-dot" style="background:var(--green)"></span>guidance correction</span>
+      <span class="gviz-leg"><span class="gviz-dot" style="background:var(--red)"></span>target x*</span>
+      <button id="gviz-btn">Pause</button>
+      <label style="display:flex;align-items:center;gap:.4rem;margin-left:.75rem;font-size:12px;color:var(--text-muted)">
+        Speed
+        <input type="range" id="gviz-speed" min="0.25" max="4" step="0.25" value="1"
+               style="width:76px;accent-color:var(--green);cursor:pointer;vertical-align:middle">
+        <span id="gviz-speed-lbl" style="min-width:2.2em;font-family:'IBM Plex Mono',monospace;font-size:11px">1×</span>
+      </label>
+    </div>
+  </div>
+
+  <style>
+    #gviz-wrap { margin: 1rem 0 1.5rem; }
+    .gviz-row  { display: flex; gap: 1rem; flex-wrap: wrap; }
+    .gviz-panel {
+      flex: 1; min-width: 190px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: .75rem; text-align: center;
+    }
+    .gviz-title {
+      font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+      font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+      margin-bottom: .5rem;
+    }
+    .gviz-cap  { font-size: 11px; color: var(--text-muted); line-height: 1.45; margin: .5rem 0 0; text-align: left; }
+    .gviz-footer {
+      display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
+      font-size: 12px; color: var(--text-muted); margin-top: .75rem;
+    }
+    .gviz-leg  { display: flex; align-items: center; gap: .35rem; }
+    .gviz-dot  { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    #gv-euc, #gv-so3, #gv-fm { display: block; margin: 0 auto; }
+    #gviz-btn  {
+      margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+      padding: .2rem .75rem; background: var(--tag-bg); border: 1px solid var(--border);
+      color: var(--text-muted); border-radius: 3px; cursor: pointer;
+    }
+    #gviz-btn:hover { color: var(--text); }
+  </style>
+
+  <script>
+  (function () {
+    'use strict';
+    // ── Config ────────────────────────────────────────────────────────────
+    var W = 220, H = 265, CX = 110, CY = 115, CR = 82;
+    var SRC = 205 * Math.PI / 180;   // source angle on sphere
+    var TGT = 22  * Math.PI / 180;   // target angle on sphere
+    var LOOP = 6200;                  // ms per cycle
+    var PA = 0.43, PB = 0.70;        // guidance highlight window (fraction)
+    var N_SM = 80, N_FM = 80;
+    var W_G = 0.5;                    // slerp guidance weight (for FM panel)
+    // Error-bar strip geometry
+    var EB_Y = 230, EB_H = 18, EB_X = 12, EB_W = W - 24;
+
+    // ── Geometry ──────────────────────────────────────────────────────────
+    function onS(a) { return [CX + CR * Math.cos(a), CY + CR * Math.sin(a)]; }
+
+    function slerp1(a, b, t) {
+      var d = ((b - a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      return a + t * d;
+    }
+
+    // Seeded LCG for reproducible noise
+    var _seed = 0;
+    function rng() { _seed = (Math.imul(_seed, 1664525) + 1013904223) | 0; return ((_seed >>> 1) / 0x7FFFFFFF); }
+    function rnReset(s) { _seed = s >>> 0; }
+
+    // ── Pre-compute paths ─────────────────────────────────────────────────
+    function makeEucPath() {
+      rnReset(42);
+      var txy = onS(TGT), tx = txy[0], ty = txy[1];
+      var x = CX + 1.18 * CR * Math.cos(SRC), y = CY + 1.18 * CR * Math.sin(SRC);
+      var pts = [{ x: x, y: y }];
+      for (var i = 0; i < N_SM; i++) {
+        var f = (i + 1) / N_SM, noise = (1 - f) * 20;
+        x += (tx - x) * 0.19 + (rng() - 0.5) * noise;
+        y += (ty - y) * 0.19 + (rng() - 0.5) * noise;
+        pts.push({ x: x, y: y });
+      }
+      pts[pts.length - 1] = { x: tx, y: ty };
+      return pts;
+    }
+
+    function makeSO3Path() {
+      rnReset(77);
+      var thetas = [SRC];
+      for (var i = 0; i < N_SM; i++) {
+        var f = (i + 1) / N_SM;
+        var th = thetas[thetas.length - 1];
+        var d = ((TGT - th + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+        thetas.push(th + d * 0.19 + (rng() - 0.5) * (1 - f) * 0.22);
+      }
+      thetas[thetas.length - 1] = TGT;
+      return thetas.map(function (a) { var p = onS(a); return { x: p[0], y: p[1], a: a }; });
+    }
+
+    function makeFMPath() {
+      var pts = [];
+      for (var i = 0; i <= N_FM; i++) {
+        var t = i / N_FM, a = slerp1(SRC, TGT, t);
+        var p = onS(a);
+        pts.push({ x: p[0], y: p[1], a: a, t: t });
+      }
+      return pts;
+    }
+
+    var EP = makeEucPath(), SP = makeSO3Path(), FP = makeFMPath();
+
+    // Arc-length cumulative sums — constant visual speed per panel (no rushing)
+    function makeCumLen(pts) {
+      var c = [0];
+      for (var k = 1; k < pts.length; k++)
+        c.push(c[k-1] + Math.hypot(pts[k].x-pts[k-1].x, pts[k].y-pts[k-1].y));
+      return c;
+    }
+    var cumLenE = makeCumLen(EP), cumLenS = makeCumLen(SP), cumLenF = makeCumLen(FP);
+    function arcFindIdx(c, t) {
+      var lo = 0, hi = c.length - 1;
+      while (lo < hi - 1) { var m = (lo + hi) >> 1; if (c[m] <= t) lo = m; else hi = m; }
+      return lo;
+    }
+    function arcPIdx(prog, cumLen) {
+      var N = cumLen.length - 1, half = N >> 1;
+      var Lh = cumLen[half], Lt = cumLen[N];
+      if (prog < PA)  return arcFindIdx(cumLen, prog / PA * Lh);
+      if (prog < PB)  return half;
+      return Math.min(arcFindIdx(cumLen, Lh + (prog - PB) / (1 - PB) * (Lt - Lh)), N);
+    }
+
+    // ── Pre-compute Tweedie predictions and error magnitudes ──────────────
+    // Simulate x̂₁ = target + decaying correlated noise — not velocity extrapolation.
+    // At t=0 the model is uncertain (large offset); at t=1 it converges to target.
+    //
+    // SM+Euc:  2D noise, can land off-sphere  → shows manifold violation
+    // SM+SO3:  angular noise, always on sphere → shows geodesic correction
+    // FM+SO3:  tiny smooth bias               → shows clean ODE convergence
+    var ET = [], ST = [], FT = [];
+    var TXY = onS(TGT);
+    (function () {
+      var NEP = EP.length, NSP = SP.length, NFP = FP.length;
+
+      // SM+Euclidean: correlated 2D noise that decays to zero as t→1
+      rnReset(42);
+      var vx = 34, vy = -22;
+      for (var i = 0; i < NEP; i++) {
+        vx = vx * 0.76 + (rng() - 0.5) * 14;
+        vy = vy * 0.76 + (rng() - 0.5) * 14;
+        var rem = (NEP - 1 - i) / (NEP - 1);
+        ET.push({ x: TXY[0] + vx * rem, y: TXY[1] + vy * rem });
+      }
+
+      // SM+SO(3): correlated angular noise that decays to TGT as t→1
+      rnReset(77);
+      var va = 1.35;
+      for (var j = 0; j < NSP; j++) {
+        va = va * 0.70 + (rng() - 0.5) * 0.8;
+        var remS = (NSP - 1 - j) / (NSP - 1);
+        var aHat = TGT + va * remS;
+        var pHat = onS(aHat);
+        ST.push({ x: pHat[0], y: pHat[1], a: aHat });
+      }
+
+      // FM+SO(3): small smooth bias — clean velocity field = low prediction error
+      rnReset(99);
+      var vf = 0.28;
+      for (var k = 0; k < NFP; k++) {
+        vf = vf * 0.94 + (rng() - 0.5) * 0.07;
+        var remF = (NFP - 1 - k) / (NFP - 1);
+        var aF = TGT + vf * remF + 0.34 * remF * Math.sin(Math.PI * k / (NFP - 1));
+        var pF = onS(aF);
+        FT.push({ x: pF[0], y: pF[1], a: aF });
+      }
+    })();
+
+    // Normalised errors (0=perfect, 1=worst)
+    var EE = ET.map(function (p) { return Math.hypot(p.x - TXY[0], p.y - TXY[1]); });
+    var SE = ST.map(function (p) { return Math.abs(((p.a - TGT + 3 * Math.PI) % (2 * Math.PI)) - Math.PI); });
+    var FE = FT.map(function (p) { return Math.abs(((p.a - TGT + 3 * Math.PI) % (2 * Math.PI)) - Math.PI); });
+    var maxEE = EE[0] || 1, maxSE = SE[0] || 1, maxFE = FE[0] || 1;
+
+    // ── CSS color helper ──────────────────────────────────────────────────
+    function cv(name) { return getComputedStyle(document.body).getPropertyValue(name).trim(); }
+
+    // ── Draw primitives ───────────────────────────────────────────────────
+    function clr(ctx) { ctx.fillStyle = cv('--code-bg') || '#10121a'; ctx.fillRect(0, 0, W, H); }
+
+    function sphere(ctx) {
+      ctx.save();
+      ctx.strokeStyle = cv('--border') || '#252838'; ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(CX, CY, CR, 0, 2 * Math.PI); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
+    }
+
+    function dot(ctx, x, y, r, col) {
+      ctx.save(); ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); ctx.restore();
+    }
+
+    function lbl(ctx, x, y, txt, col, sz) {
+      ctx.save(); ctx.fillStyle = col;
+      ctx.font = (sz || 9.5) + "px 'JetBrains Mono', monospace";
+      ctx.fillText(txt, x, y); ctx.restore();
+    }
+
+    function arrow(ctx, x0, y0, x1, y1, col, lw) {
+      var dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy);
+      if (l < 3) return;
+      var ux = dx / l, uy = dy / l, h = 7;
+      ctx.save(); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = lw || 2;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 - h * ux + h * 0.38 * uy, y1 - h * uy - h * 0.38 * ux);
+      ctx.lineTo(x1 - h * ux - h * 0.38 * uy, y1 - h * uy + h * 0.38 * ux);
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+
+    function arcArrow(ctx, a0, a1, col, lw, r) {
+      var R2 = r || CR;
+      var d = ((a1 - a0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (Math.abs(d) < 0.04) return;
+      ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw || 2;
+      ctx.beginPath();
+      d > 0 ? ctx.arc(CX, CY, R2, a0, a1) : ctx.arc(CX, CY, R2, a0, a1, true);
+      ctx.stroke();
+      var tp = onS(a1), tx = tp[0], ty = tp[1];
+      var td = d > 0 ? a1 + Math.PI / 2 : a1 - Math.PI / 2;
+      var h = 7;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx - h * Math.cos(td) + h * 0.38 * Math.sin(td),
+                 ty - h * Math.sin(td) - h * 0.38 * Math.cos(td));
+      ctx.lineTo(tx - h * Math.cos(td) - h * 0.38 * Math.sin(td),
+                 ty - h * Math.sin(td) + h * 0.38 * Math.cos(td));
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+
+    function trail(ctx, pts, col, alpha, lw) {
+      if (pts.length < 2) return;
+      ctx.save(); ctx.globalAlpha = alpha || 0.7; ctx.strokeStyle = col; ctx.lineWidth = lw || 1.5;
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke(); ctx.restore();
+    }
+
+    // ── Error bar (bottom strip) ──────────────────────────────────────────
+    function errBar(ctx, normErr, pause) {
+      var e = Math.min(Math.max(normErr, 0), 1);
+      var muted = cv('--text-muted') || '#6b7094';
+      // background track
+      ctx.save();
+      ctx.fillStyle = '#1a1c2a';
+      ctx.strokeStyle = '#2d3050';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(EB_X, EB_Y, EB_W, EB_H, 3)
+                    : ctx.rect(EB_X, EB_Y, EB_W, EB_H);
+      ctx.fill(); ctx.stroke();
+      // filled portion — red→yellow→green
+      if (e > 0.002) {
+        var r = Math.round(255 * Math.min(e * 2, 1));
+        var g = Math.round(200 * Math.min((1 - e) * 1.6, 1));
+        ctx.fillStyle = 'rgba(' + r + ',' + g + ',50,0.9)';
+        ctx.beginPath();
+        var bw2 = EB_W * e;
+        ctx.rect(EB_X, EB_Y, bw2, EB_H);
+        ctx.fill();
+      }
+      // label
+      ctx.fillStyle = muted;
+      ctx.font = "8px 'JetBrains Mono', monospace";
+      ctx.fillText('|e|', EB_X + 3, EB_Y + EB_H - 4);
+      // percentage on right
+      ctx.textAlign = 'right';
+      ctx.fillText(Math.round(e * 100) + '%', EB_X + EB_W - 3, EB_Y + EB_H - 4);
+      ctx.textAlign = 'left';
+      if (pause) {
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.55;
+        ctx.font = "7.5px 'JetBrains Mono', monospace";
+        ctx.fillText('u = w·e', EB_X + EB_W / 2 - 18, EB_Y + EB_H - 4);
+      }
+      ctx.restore();
+    }
+
+    // ── Index from progress ───────────────────────────────────────────────
+    function pIdx(prog, N) {
+      var half = Math.floor(N / 2);
+      if (prog < PA)  return Math.min(Math.floor(prog / PA * half), N - 1);
+      if (prog < PB)  return half;
+      return Math.min(Math.floor(half + (prog - PB) / (1 - PB) * half), N - 1);
+    }
+
+    // ── Tweedie ghost + error line (always visible) ───────────────────────
+    function drawTweedieDot(ctx, hx, hy, amb, alpha) {
+      ctx.save(); ctx.globalAlpha = alpha || 0.38;
+      ctx.fillStyle = amb;
+      ctx.beginPath(); ctx.arc(hx, hy, 4, 0, 2 * Math.PI); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawErrLine(ctx, hx, hy, tx, ty, col, alpha) {
+      ctx.save(); ctx.globalAlpha = alpha || 0.35;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
+    }
+
+    // ── Panel: SM + Euclidean ─────────────────────────────────────────────
+    function drawEuc(ctx, prog) {
+      clr(ctx); sphere(ctx);
+      var muted = cv('--text-muted') || '#6b7094';
+      var ac = '#7ba8ff', amb = cv('--amber') || '#f0a030';
+      var red = cv('--red') || '#e06060', grn = cv('--green') || '#43c78a';
+      var N = EP.length, pause = prog >= PA && prog < PB;
+      var i = arcPIdx(prog, cumLenE);
+      var normErr = EE[i] / maxEE;
+
+      trail(ctx, EP, muted, 0.22, 1);
+      trail(ctx, EP.slice(0, i + 1), ac, 0.9, 2);
+
+      dot(ctx, EP[0].x, EP[0].y, 5, muted);
+      lbl(ctx, EP[0].x + 7, EP[0].y - 2, 'x_noise', muted);
+      lbl(ctx, EP[0].x + 7, EP[0].y + 9, '(∉ S²)', red, 8.5);
+
+      var tp = onS(TGT);
+      dot(ctx, tp[0], tp[1], 6, red);
+      lbl(ctx, tp[0] + 5, tp[1] - 4, 'x*', red, 11);
+
+      // Always: Tweedie ghost (amber) + dashed error line x̂₁→x* (red = e)
+      var hx = Math.min(Math.max(ET[i].x, 4), W - 4);
+      var hy = Math.min(Math.max(ET[i].y, 4), H - 50);
+      drawTweedieDot(ctx, hx, hy, amb, pause ? 0.80 : 0.42);
+      drawErrLine(ctx, hx, hy, tp[0], tp[1], red, pause ? 0.65 : 0.28);
+
+      // Always: guidance arrow FROM current position → target direction (green = u)
+      var cx = EP[i].x, cy = EP[i].y;
+      var dx = tp[0] - cx, dy = tp[1] - cy, dl = Math.hypot(dx, dy);
+      if (dl > 6) {
+        var arrowLen = Math.min(dl * 0.45, 30);
+        var gx = cx + dx / dl * arrowLen, gy = cy + dy / dl * arrowLen;
+        ctx.save(); ctx.globalAlpha = pause ? 1.0 : 0.38;
+        arrow(ctx, cx, cy, gx, gy, grn, pause ? 2 : 1.5);
+        ctx.restore();
+        // (label omitted)
+      }
+
+      // Current position dot drawn last (on top)
+      dot(ctx, cx, cy, 5, ac);
+
+      if (pause) {
+        // Dashed line: current → x̂₁ (amber, shows velocity extrapolation)
+        ctx.save(); ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = amb; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
+        ctx.setLineDash([]); ctx.restore();
+        lbl(ctx, hx + 5, hy - 3, 'x̂₁', amb, 10);
+
+        // off-manifold annotation near the midpoint of error line
+        var mx = (hx + tp[0]) / 2, my = (hy + tp[1]) / 2;
+        if (Math.hypot(mx - CX, my - CY) < CR - 5)
+          lbl(ctx, mx - 20, my + 14, '↑ off-manifold', red, 9);
+      }
+
+      errBar(ctx, normErr, pause);
+    }
+
+    // ── Panel: SM + SO(3) ─────────────────────────────────────────────────
+    function drawSO3(ctx, prog) {
+      clr(ctx); sphere(ctx);
+      var muted = cv('--text-muted') || '#6b7094';
+      var pc = '#d4a0ff', amb = cv('--amber') || '#f0a030';
+      var red = cv('--red') || '#e06060', grn = cv('--green') || '#43c78a';
+      var N = SP.length, pause = prog >= PA && prog < PB;
+      var i = arcPIdx(prog, cumLenS);
+      var normErr = SE[i] / maxSE;
+
+      trail(ctx, SP, muted, 0.22, 1);
+      trail(ctx, SP.slice(0, i + 1), pc, 0.9, 2);
+
+      // Noise jitter ticks
+      for (var k = 1; k <= i; k++) {
+        var p = SP[k], sc = 4.5 * (1 - k / N);
+        if (sc < 0.8) continue;
+        ctx.save(); ctx.strokeStyle = muted; ctx.lineWidth = 1; ctx.globalAlpha = 0.5;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + Math.cos(p.a) * sc, p.y + Math.sin(p.a) * sc);
+        ctx.stroke(); ctx.restore();
+      }
+
+      dot(ctx, SP[0].x, SP[0].y, 5, muted);
+      lbl(ctx, SP[0].x + 7, SP[0].y - 2, 'q_noise', muted);
+
+      var tp = onS(TGT);
+      dot(ctx, tp[0], tp[1], 6, red);
+      lbl(ctx, tp[0] + 5, tp[1] - 4, 'q*', red, 11);
+
+      // Always: Tweedie ghost (amber) + dashed arc q̂₁→q* (red = e)
+      var tHat = ST[i];
+      dot(ctx, tHat.x, tHat.y, 3.5, amb);
+      ctx.save(); ctx.globalAlpha = pause ? 0.65 : 0.28;
+      ctx.strokeStyle = red; ctx.lineWidth = 1.2; ctx.setLineDash([2, 3]);
+      var dErr = ((TGT - tHat.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (Math.abs(dErr) > 0.04) {
+        ctx.beginPath();
+        dErr > 0 ? ctx.arc(CX, CY, CR, tHat.a, TGT) : ctx.arc(CX, CY, CR, tHat.a, TGT, true);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.restore();
+
+      // Always: guidance arc FROM current position SP[i] toward target (green = u)
+      var curA = SP[i].a;
+      var errToTgt = ((TGT - curA + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      var guidedEnd = curA + errToTgt * W_G;
+      ctx.save(); ctx.globalAlpha = pause ? 1.0 : 0.38;
+      arcArrow(ctx, curA, guidedEnd, grn, pause ? 2.5 : 1.5);
+      ctx.restore();
+      // (label omitted)
+
+      // Current position dot drawn last (on top)
+      dot(ctx, SP[i].x, SP[i].y, 5, pc);
+
+      if (pause) {
+        // Dashed arc: current → q̂₁ (amber, shows velocity extrapolation)
+        ctx.save(); ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = amb; ctx.lineWidth = 1.5;
+        var dV = ((tHat.a - curA + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+        if (Math.abs(dV) > 0.04) {
+          ctx.beginPath();
+          dV > 0 ? ctx.arc(CX, CY, CR, curA, tHat.a)
+                 : ctx.arc(CX, CY, CR, curA, tHat.a, true);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]); ctx.restore();
+        lbl(ctx, tHat.x + 5, tHat.y - 3, 'q̂₁', amb, 10);
+
+        lbl(ctx, CX - 22, CY + 8, '+ ξ (noise)', muted, 9);
+      }
+
+      errBar(ctx, normErr, pause);
+    }
+
+    // ── Panel: FM + SO(3) ─────────────────────────────────────────────────
+    function drawFM(ctx, prog) {
+      clr(ctx); sphere(ctx);
+      var muted = cv('--text-muted') || '#6b7094';
+      var fc = cv('--green') || '#43c78a';
+      var amb = cv('--amber') || '#f0a030', red = cv('--red') || '#e06060', grn = fc;
+      var N = FP.length, pause = prog >= PA && prog < PB;
+      var i = arcPIdx(prog, cumLenF);
+      var normErr = FE[i] / maxFE;
+
+      trail(ctx, FP, muted, 0.22, 1);
+      trail(ctx, FP.slice(0, i + 1), fc, 0.9, 2);
+
+      dot(ctx, FP[0].x, FP[0].y, 5, muted);
+      lbl(ctx, FP[0].x + 7, FP[0].y - 2, 'q_noise', muted);
+
+      var tp = onS(TGT);
+      dot(ctx, tp[0], tp[1], 6, red);
+      lbl(ctx, tp[0] + 5, tp[1] - 4, 'q*', red, 11);
+
+      // Always: Tweedie ghost (amber) + dashed arc q̂₁→q* (red = e)
+      var aHat = FT[i].a;
+      var hp = onS(aHat);
+      dot(ctx, hp[0], hp[1], 3.5, amb);
+      ctx.save(); ctx.globalAlpha = pause ? 0.65 : 0.28;
+      ctx.strokeStyle = red; ctx.lineWidth = 1.2; ctx.setLineDash([2, 3]);
+      var dFerr = ((TGT - aHat + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (Math.abs(dFerr) > 0.04) {
+        ctx.beginPath();
+        dFerr > 0 ? ctx.arc(CX, CY, CR, aHat, TGT) : ctx.arc(CX, CY, CR, aHat, TGT, true);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.restore();
+
+      // Guided endpoint q̃₁ = slerp(q̂₁, q*, w)  — used only for pause labels
+      var aTilde = slerp1(aHat, TGT, W_G);
+      var curA = FP[i].a;
+
+      // Always: guidance arc FROM current position, W_G fraction toward TGT
+      // (same visual logic as SM+SO3 panel — arc starts at moving dot)
+      var errFMToTgt = ((TGT - curA + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      var guidedEndFM = curA + errFMToTgt * W_G;
+      ctx.save(); ctx.globalAlpha = pause ? 1.0 : 0.38;
+      arcArrow(ctx, curA, guidedEndFM, grn, pause ? 2.2 : 1.5);
+      ctx.restore();
+
+      // Current position dot drawn last (on top)
+      dot(ctx, FP[i].x, FP[i].y, 5, fc);
+
+      if (pause) {
+        // Dashed arc: current → q̂₁ (amber, shows unguided Tweedie direction)
+        ctx.save(); ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = amb; ctx.lineWidth = 1.5;
+        var dH = ((aHat - curA + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+        if (Math.abs(dH) > 0.04) {
+          ctx.beginPath();
+          dH > 0 ? ctx.arc(CX, CY, CR, curA, aHat) : ctx.arc(CX, CY, CR, curA, aHat, true);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]); ctx.restore();
+        lbl(ctx, hp[0] + 5, hp[1] - 3, 'q̂₁', amb, 10);
+
+        // q̃₁ dot + label
+        var sp2 = onS(aTilde);
+        dot(ctx, sp2[0], sp2[1], 4, grn);
+        lbl(ctx, sp2[0] - 8, sp2[1] - 9, 'q̃₁', grn, 10);
+
+      }
+
+      errBar(ctx, normErr, pause);
+    }
+
+    // ── Bind canvases and run ─────────────────────────────────────────────
+    var cvE = document.getElementById('gv-euc');
+    var cvS = document.getElementById('gv-so3');
+    var cvF = document.getElementById('gv-fm');
+    if (!cvE || !cvS || !cvF) return;
+
+    var ctxE = cvE.getContext('2d');
+    var ctxS = cvS.getContext('2d');
+    var ctxF = cvF.getContext('2d');
+
+    // Retina display scaling
+    var dpr = window.devicePixelRatio || 1;
+    if (dpr > 1) {
+      [cvE, cvS, cvF].forEach(function (c) {
+        c.width = W * dpr; c.height = H * dpr;
+        c.style.width = W + 'px'; c.style.height = H + 'px';
+      });
+      [ctxE, ctxS, ctxF].forEach(function (c) { c.scale(dpr, dpr); });
+    }
+
+    var running = true, speedMul = 1.0, progress = 0, lastTs = null;
+
+    var btn = document.getElementById('gviz-btn');
+    if (btn) btn.addEventListener('click', function () {
+      running = !running;
+      this.textContent = running ? 'Pause' : 'Play';
+      if (running) requestAnimationFrame(tick);
+    });
+
+    var speedSlider = document.getElementById('gviz-speed');
+    var speedLbl    = document.getElementById('gviz-speed-lbl');
+    if (speedSlider) speedSlider.addEventListener('input', function () {
+      speedMul = parseFloat(this.value);
+      if (speedLbl) speedLbl.textContent = (speedMul % 1 === 0 ? speedMul : speedMul.toFixed(2)) + '×';
+    });
+
+    function tick(ts) {
+      if (!running) { lastTs = null; return; }
+      if (lastTs !== null) {
+        progress = (progress + (ts - lastTs) * speedMul / LOOP) % 1.0;
+      }
+      lastTs = ts;
+      drawEuc(ctxE, progress);
+      drawSO3(ctxS, progress);
+      drawFM(ctxF, progress);
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+  })();
+  </script>
+
+</div>

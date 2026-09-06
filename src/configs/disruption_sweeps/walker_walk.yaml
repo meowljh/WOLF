@@ -1,0 +1,135 @@
+# Disruption sweep for Walker2d evaluation (WOLF locomotion pipeline).
+#
+# Walker2d-v4: 17-D obs / 6-D action (bipedal, more sensitive to state noise
+# than Hopper because of coupled leg symmetry).
+#
+# Morphology perturbation uses Walker2dTransfer-v5 (torso_len, foot_len).
+# Defaults: torso_len=0.2, foot_len=0.1 — smaller foot than Hopper.
+#
+# σ units (action/state): Gaussian std over the respective space.
+env_name: Walker2d-v4
+
+sweep:
+  # ── Action noise ──────────────────────────────────────────────────────────
+  - name: action_s005
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: action_s010
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: action_s020
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: action_s050
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── State noise ───────────────────────────────────────────────────────────
+  - name: state_s005
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: state_s010
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: state_s020
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: state_s050
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── Morphology (Walker2dTransfer-v5) ──────────────────────────────────────
+  - name: morph_torso_short
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.14}
+
+  - name: morph_torso_long
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.26}
+
+  - name: morph_foot_short
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {foot_len: 0.07}
+
+  - name: morph_foot_long
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {foot_len: 0.13}
+
+  - name: morph_compact
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.14, foot_len: 0.07}
+
+  - name: morph_elongated
+    env_name: Walker2dTransfer-v5
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.0}
+    make_kwargs: {torso_len: 0.26, foot_len: 0.13}
+
+  # ── Dynamics noise (physics parameter perturbation) ───────────────────────
+  - name: dynamics_s005
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: dynamics_s010
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: dynamics_s020
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: dynamics_s050
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}

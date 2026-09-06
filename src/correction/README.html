@@ -1,0 +1,627 @@
+<title>WOLF Correction</title>
+<meta name="description" content="Denoising-time PID correction: two-level cascade control, double-counting prevention, and manifold-aware guidance for diffusion policies.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+:root {
+  --bg:        #0f1117;
+  --surface:   #181b25;
+  --surface2:  #1f2334;
+  --border:    #2a2e42;
+  --text:      #d4d8ef;
+  --muted:     #6b7194;
+  --accent:    #7c9ef5;
+  --accent-dim:#3d4e7a;
+
+  --col-real:   #e06c75;
+  --col-prev:   #e5c07b;
+  --col-nat:    #c678dd;
+  --col-tgt:    #98c379;
+  --col-err:    #7c9ef5;
+  --col-corr:   #c678dd;
+
+  --mono: 'JetBrains Mono', monospace;
+  --sans: 'Inter', sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg:        #f5f6fa;
+    --surface:   #ffffff;
+    --surface2:  #eef0f8;
+    --border:    #d0d4e8;
+    --text:      #1e2140;
+    --muted:     #7b82a8;
+    --accent:    #3d5fc4;
+    --accent-dim:#c8d3f5;
+  }
+}
+:root[data-theme="light"] {
+  --bg:        #f5f6fa;
+  --surface:   #ffffff;
+  --surface2:  #eef0f8;
+  --border:    #d0d4e8;
+  --text:      #1e2140;
+  --muted:     #7b82a8;
+  --accent:    #3d5fc4;
+  --accent-dim:#c8d3f5;
+}
+:root[data-theme="dark"] {
+  --bg:        #0f1117;
+  --surface:   #181b25;
+  --surface2:  #1f2334;
+  --border:    #2a2e42;
+  --text:      #d4d8ef;
+  --muted:     #6b7194;
+  --accent:    #7c9ef5;
+  --accent-dim:#3d4e7a;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.7;
+  padding: 48px 20px 96px;
+}
+
+.wrap { max-width: 800px; margin: 0 auto; }
+
+/* ── Header ── */
+.site-header {
+  display: flex; align-items: baseline; gap: 16px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 20px; margin-bottom: 40px;
+}
+.site-header .logo {
+  font-family: var(--mono); font-size: 20px; font-weight: 600;
+  color: var(--accent); letter-spacing: -.5px;
+}
+.site-header .breadcrumb {
+  font-family: var(--mono); font-size: 12px; color: var(--muted);
+}
+.site-header .breadcrumb span { color: var(--text); }
+
+/* ── Sections ── */
+h1 { font-size: 22px; font-weight: 600; margin-bottom: 8px; line-height: 1.3; }
+h2 {
+  font-family: var(--mono); font-size: 13px; font-weight: 600;
+  color: var(--accent); letter-spacing: .08em; text-transform: uppercase;
+  margin: 48px 0 16px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
+p { margin-bottom: 12px; }
+ul, ol { padding-left: 20px; margin-bottom: 12px; }
+li { margin-bottom: 4px; }
+
+/* ── Code ── */
+code {
+  font-family: var(--mono); font-size: 12.5px;
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 4px; padding: 1px 5px;
+}
+pre {
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.65;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 20px 24px;
+  overflow-x: auto; margin: 16px 0;
+}
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
+
+/* ── Annotation ── */
+.note {
+  background: var(--surface); border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0; padding: 12px 16px; margin: 16px 0;
+  font-size: 13px;
+}
+.note .label {
+  font-family: var(--mono); font-size: 11px; font-weight: 600;
+  color: var(--accent); letter-spacing: .06em; text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+/* ── Color chips ── */
+.chip {
+  display: inline-block;
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  padding: 1px 7px; border-radius: 4px;
+}
+.chip-real  { background: color-mix(in srgb, var(--col-real)  15%, transparent); color: var(--col-real); }
+.chip-prev  { background: color-mix(in srgb, var(--col-prev)  15%, transparent); color: var(--col-prev); }
+.chip-nat   { background: color-mix(in srgb, var(--col-nat)   15%, transparent); color: var(--col-nat); }
+.chip-tgt   { background: color-mix(in srgb, var(--col-tgt)   15%, transparent); color: var(--col-tgt); }
+.chip-err   { background: color-mix(in srgb, var(--col-err)   15%, transparent); color: var(--col-err); }
+.chip-corr  { background: color-mix(in srgb, var(--col-corr)  15%, transparent); color: var(--col-corr); }
+
+/* ── Table ── */
+.table-wrap { overflow-x: auto; margin: 16px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th {
+  font-family: var(--mono); font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  text-align: left; padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+td { padding: 8px 12px; border-bottom: 1px solid var(--surface2); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+
+/* ═══════════════════════════════════════════════
+   DIAGRAM: Double-counting prevention
+   ═══════════════════════════════════════════════ */
+
+.diagram-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 28px 24px;
+  margin: 24px 0;
+}
+.diagram-card h3 { margin-top: 0; font-size: 14px; color: var(--muted); font-weight: 500; }
+
+/* number line canvas */
+#nl-canvas { display: block; width: 100%; touch-action: none; cursor: default; }
+
+/* slider row */
+.slider-row {
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 20px; flex-wrap: wrap;
+}
+.slider-row label {
+  font-family: var(--mono); font-size: 12px;
+  display: flex; align-items: center; gap: 8px;
+  white-space: nowrap;
+}
+.slider-row label span { width: 44px; text-align: right; }
+input[type=range] {
+  -webkit-appearance: none; appearance: none;
+  width: 160px; height: 4px;
+  background: var(--border); border-radius: 2px; outline: none; cursor: pointer;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); cursor: pointer;
+}
+input[type=range]::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); cursor: pointer; border: none;
+}
+
+/* formula readout */
+.formula-readout {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px; margin-top: 20px;
+}
+.readout-cell {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 14px;
+}
+.readout-cell .lbl {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  margin-bottom: 4px; text-transform: uppercase; letter-spacing: .06em;
+}
+.readout-cell .val {
+  font-family: var(--mono); font-size: 18px; font-weight: 600;
+}
+
+/* ── Cascade diagram (SVG) ── */
+.cascade-wrap { overflow-x: auto; margin: 16px 0; }
+.cascade-wrap svg { display: block; min-width: 520px; }
+</style>
+
+<div class="wrap">
+
+  <header class="site-header">
+    <div class="logo">WOLF</div>
+    <div class="breadcrumb">src / correction / <span>README</span></div>
+  </header>
+
+  <h1>Denoising-Time PID Correction</h1>
+  <p>
+    WOLF의 핵심 메커니즘: Diffusion의 reverse SDE에 PID 제어를 연결하여,
+    test-time에 실제 센서 피드백으로 trajectory를 보정한다.
+    학습 없이 guidance만으로 동작한다.
+  </p>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>1. Cascade 제어 구조</h2>
+
+  <p>산업용 모터 cascade 제어와 동일한 두-레벨 구조다.</p>
+
+  <div class="cascade-wrap">
+    <svg viewBox="0 0 680 130" xmlns="http://www.w3.org/2000/svg" style="height:130px">
+      <defs>
+        <marker id="arrowB" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#7c9ef5"/>
+        </marker>
+        <marker id="arrowR" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#6b7194"/>
+        </marker>
+      </defs>
+      <!-- boxes -->
+      <rect x="10"  y="38" width="148" height="52" rx="8" fill="#1f2334" stroke="#2a2e42" stroke-width="1.5"/>
+      <rect x="264" y="38" width="148" height="52" rx="8" fill="#1f2334" stroke="#2a2e42" stroke-width="1.5"/>
+      <rect x="518" y="38" width="148" height="52" rx="8" fill="#1f2334" stroke="#3a4060" stroke-width="1.5"/>
+      <!-- box labels -->
+      <text x="84"  y="60"  text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#7c9ef5" font-weight="600">Outer PID</text>
+      <text x="84"  y="76"  text-anchor="middle" font-family="Inter,sans-serif"         font-size="10" fill="#8b90a4">(env step마다)</text>
+      <text x="338" y="60"  text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#7c9ef5" font-weight="600">Inner PID</text>
+      <text x="338" y="76"  text-anchor="middle" font-family="Inter,sans-serif"         font-size="10" fill="#8b90a4">(τ step마다)</text>
+      <text x="592" y="60"  text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#98c379" font-weight="600">Robot</text>
+      <text x="592" y="76"  text-anchor="middle" font-family="Inter,sans-serif"         font-size="10" fill="#8b90a4">action 실행</text>
+      <!-- forward arrows -->
+      <line x1="158" y1="64" x2="258" y2="64" stroke="#7c9ef5" stroke-width="1.5" marker-end="url(#arrowB)"/>
+      <line x1="412" y1="64" x2="512" y2="64" stroke="#7c9ef5" stroke-width="1.5" marker-end="url(#arrowB)"/>
+      <!-- arrow labels -->
+      <text x="208" y="57"  text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#e5c07b" font-weight="600">u*</text>
+      <text x="462" y="57"  text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#e5c07b" font-weight="600">ε̃</text>
+      <!-- feedback arrows (bottom) -->
+      <path d="M 592 90 L 592 115 L 84 115 L 84 90" fill="none" stroke="#6b7194" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowR)"/>
+      <path d="M 338 90 L 338 104" fill="none" stroke="#6b7194" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowR)"/>
+      <!-- feedback labels -->
+      <text x="340" y="122" text-anchor="middle" font-family="Inter,sans-serif" font-size="10" fill="#6b7194">q_real (sensor)</text>
+      <text x="460" y="100" text-anchor="middle" font-family="Inter,sans-serif" font-size="10" fill="#6b7194">corr_τ (Tweedie)</text>
+    </svg>
+  </div>
+
+  <div class="note">
+    <div class="label">Motor analogy</div>
+    Outer loop = 위치 제어기 (느린 루프): sensor를 보고 "얼마나 보정할지(u*)" 결정.
+    Inner loop = 속도/전류 제어기 (빠른 루프): u*를 denoising 과정 중에 실제로 집행.
+  </div>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>2. Outer Loop — Control-time PID</h2>
+
+  <p>매 env step <code>t</code>마다 실행. <strong>e(t)는 task goal 오차가 아니다</strong> — 이전 planning이 예측한 현재 state와 실제 센서 읽기의 차이다.</p>
+
+  <pre><code>e(t)   = q̂_prev  −  q_real(t)       ← 모델 예측 오차 (goal 오차 아님)
+u*(t)  = Kp·e + Ki·Σe + Kd·Δe      ← "다음 trajectory를 이만큼 수정"</code></pre>
+
+  <div class="table-wrap"><table>
+    <tr><th>Term</th><th>역할</th><th>언제 추가</th></tr>
+    <tr><td><code>Kp</code></td><td>e(t) 크기에 비례. 1.0 고정 — <code>guidance_w</code>와 interchangeable</td><td>항상 1.0</td></tr>
+    <tr><td><code>Ki</code></td><td>누적 drift 보정</td><td>큰 disruption(σ≥0.2)에서 P-only 효과 없을 때</td></tr>
+    <tr><td><code>Kd</code></td><td>e(t) oscillation 감쇠</td><td>e(t) 부호가 step마다 교번할 때</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>3. Inner Loop — Denoising-time PID</h2>
+
+  <h3>3.1 이중 계산 방지 (Double-counting Prevention)</h3>
+  <p>
+    Outer loop가 계산한 u*를 denoising 중에 적용할 때,
+    모델이 새 observation을 보고 <em>이미 자연스럽게 이동한 만큼</em>은 다시 더하면 안 된다.
+  </p>
+
+  <pre><code>corr_τ  =  q̂_τ  −  q̂_prev          ← 모델이 자연스럽게 이동한 양 (q̂_prev 기준)
+ê_τ     =  u*   −  corr_τ           ← 아직 채워지지 않은 잔여 correction</code></pre>
+
+  <!-- ★ INTERACTIVE DIAGRAM ★ -->
+  <div class="diagram-card">
+    <h3>수직선 시각화 — 슬라이더로 corr_τ 위치를 움직여 보세요</h3>
+    <canvas id="nl-canvas" height="110"></canvas>
+
+    <div class="slider-row">
+      <label style="color:var(--col-real)">
+        q_real
+        <input id="sl-real" type="range" min="-3" max="1" step="0.1" value="-2">
+        <span id="lbl-real">–2.0</span>
+      </label>
+      <label style="color:var(--col-nat)">
+        corr_τ &nbsp;<small style="color:var(--muted)">(= q̂_τ − q̂_prev)</small>
+        <input id="sl-corr" type="range" min="-2" max="2.5" step="0.1" value="-0.2">
+        <span id="lbl-corr">–0.2</span>
+      </label>
+    </div>
+
+    <div class="formula-readout">
+      <div class="readout-cell">
+        <div class="lbl">u* = q̂_prev − q_real</div>
+        <div class="val" id="rd-ustar" style="color:var(--col-err)">—</div>
+      </div>
+      <div class="readout-cell">
+        <div class="lbl">corr_τ (model drift)</div>
+        <div class="val" id="rd-corr" style="color:var(--col-corr)">—</div>
+      </div>
+      <div class="readout-cell">
+        <div class="lbl">ê_τ = u* − corr_τ</div>
+        <div class="val" id="rd-etau" style="color:var(--col-tgt)">—</div>
+      </div>
+    </div>
+
+    <p style="font-size:12px; color:var(--muted); margin-top:14px; margin-bottom:0">
+      <strong style="color:var(--text)">수렴 목표:</strong>
+      guidance가 ê_τ → 0이 되도록 q̂_τ를 밀어 올림.
+      steady-state: <code>q̂_τ → q̂_prev + u*</code>
+    </p>
+  </div>
+
+  <h3>3.2 Denoising PID (κ_p = 1 implicit)</h3>
+
+  <pre><code>û_τ  =  ê_τ  +  κ_i·Î_τ  +  κ_d·(ê_τ − ê_{τ+1})
+         ────    ──────────   ──────────────────────
+         P term    I term             D term
+
+ε̃_θ  =  ε_θ  −  σ_τ · w · Γ ⊙ PushFwd(q_ref, û_τ)</code></pre>
+
+  <div class="note">
+    <div class="label">왜 κ_p = 1 hardcode?</div>
+    최종 guidance 크기 = <code>σ_τ · w · κ_p · ê_τ</code>. κ_p와 <code>guidance_w</code>(= w)는
+    곱셈 관계로 완전히 interchangeable하므로 κ_p=1 고정, <code>guidance_w</code>로만 강도 제어.
+  </div>
+
+  <div class="table-wrap"><table>
+    <tr><th>Term</th><th>역할</th><th>언제 추가</th></tr>
+    <tr><td><code>ê_τ</code></td><td>P term: 잔여 correction에 비례한 추진. 항상 작동</td><td>항상</td></tr>
+    <tr><td><code>κ_i · Î_τ</code></td><td>ê_τ가 τ 전 구간에서 지속적으로 같은 방향일 때 누적 push</td><td>guided/unguided SR 차이가 기대보다 작을 때</td></tr>
+    <tr><td><code>κ_d · Δê_τ</code></td><td>ê_τ의 변화율에 반응, overshoot 방지</td><td>τ 초반 Tweedie 불안정으로 guidance가 진동할 때</td></tr>
+  </table></div>
+
+  <h3>3.3 Sign convention 검증</h3>
+  <pre><code>ê_τ > 0  →  û_τ > 0  →  u_ambient > 0  →  x̂₀ 증가  →  corr_τ 증가  →  ê_τ 감소  ✓
+D_τ = κ_d·(ê_τ − ê_{τ+1}) = κ_d·(corr_{τ+1} − corr_τ)
+    < 0  (수렴 중)  →  damping  ✓</code></pre>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>4. Tweedie Formula</h2>
+
+  <pre><code>x̂₀(τ)  =  (x_τ − σ_τ · ε_θ) / √ᾱ_τ      σ_τ = √(1−ᾱ_τ)
+
+ε에서 c를 빼면 x̂₀에 미치는 영향:
+  x̂₀_guided = x̂₀_orig + (1−ᾱ_τ)/√ᾱ_τ · c
+  → ε를 빼면 x̂₀가 증가. 부호 규칙 ✓</code></pre>
+
+  <p>
+    τ 가 클수록 (denoising 초반) Tweedie 추정이 불안정 — corr_τ도 noisy.
+    τ → 0에서 신뢰할 수 있게 수렴.
+  </p>
+
+  <div class="note">
+    <div class="label">τ vs t 구분</div>
+    <strong>τ</strong>: denoising index (T→0, 한 번의 planning call 내부).
+    GIF에서 보이지 않음. kd_d 효과는 CSV (guided vs unguided SR gap)에서 확인.<br>
+    <strong>t</strong>: env step (0→49). GIF의 로봇 움직임. Outer PID가 작동하는 시간축.
+  </div>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>5. Manifold-aware Error</h2>
+
+  <pre><code>Euclidean:  e = q̂ − q_real                        (Fetch 등)
+SO(3):      e = log_SO(3)( R_q̂ · R_q_real^T )     ∈ ℝ³ (axis-angle)
+
+PushFwd (SO(3)):  δq = ½ · q_ref ⊗ (0, u_lie)    (quaternion kinematics)</code></pre>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>6. Error Modes (Ablation)</h2>
+
+  <div class="table-wrap"><table>
+    <tr><th>Mode</th><th>이름</th><th>error 계산</th><th>correction</th></tr>
+    <tr><td><code>0</code></td><td>NONE</td><td>—</td><td>순수 diffuser (기준선)</td></tr>
+    <tr><td><code>A</code></td><td>EUCLIDEAN</td><td>flat q̂−q</td><td>score guidance</td></tr>
+    <tr><td><code><strong>B</strong></code></td><td><strong>MANIFOLD</strong></td><td><strong>SO(3) Log map</strong></td><td><strong>score guidance (default)</strong></td></tr>
+    <tr><td><code>C</code></td><td>ACTION</td><td>SO(3) Log map</td><td>action space direct</td></tr>
+    <tr><td><code>D</code></td><td>COMBINED</td><td>SO(3) Log map</td><td>score + action</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>7. Hyperparameter 요약</h2>
+
+  <h3>Outer loop</h3>
+  <div class="table-wrap"><table>
+    <tr><th>파라미터</th><th>설명</th><th>기본값</th><th>언제 조정</th></tr>
+    <tr><td><code>guidance_w</code></td><td>전체 guidance 강도. 주 조절 노브</td><td>0.0</td><td>0.3 → 0.5 sweep</td></tr>
+    <tr><td><code>Kp</code></td><td>e(t) 비례 gain. guidance_w와 interchangeable</td><td>1.0 (고정)</td><td>고정</td></tr>
+    <tr><td><code>Ki</code></td><td>누적 drift 보정</td><td>0.0</td><td>σ≥0.2 disruption에서 추가</td></tr>
+    <tr><td><code>Kd</code></td><td>e(t) oscillation 감쇠</td><td>0.0</td><td>e(t)가 step 간 교번할 때</td></tr>
+    <tr><td><code>integral_clamp</code></td><td>Ki anti-windup</td><td>1.0</td><td>Ki 사용 시 함께</td></tr>
+    <tr><td><code>gamma</code></td><td>horizon decay γ^h</td><td>0.99</td><td>task별</td></tr>
+  </table></div>
+
+  <h3>Inner loop</h3>
+  <div class="table-wrap"><table>
+    <tr><th>파라미터</th><th>설명</th><th>기본값</th><th>언제 조정</th></tr>
+    <tr><td><code>κ_p</code></td><td>hardcode = 1.0 (변경 불가)</td><td>1.0</td><td>—</td></tr>
+    <tr><td><code>ki_d</code></td><td>ê_τ 누적 보정</td><td>0.0</td><td>guided/unguided 차이 기대 이하일 때</td></tr>
+    <tr><td><code>kd_d</code></td><td>ê_τ 변화율 damping</td><td>0.0</td><td>τ 초반 Tweedie 불안정할 때</td></tr>
+    <tr><td><code>integral_clamp_d</code></td><td>ki_d anti-windup</td><td>1.0</td><td>ki_d 사용 시 함께</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>8. 파일 구조</h2>
+  <pre><code>src/correction/
+  manifold.py          — StateManifold, SO3Component, EuclideanComponent
+  pid.py               — PIDController, PIDGains
+  guided_sampler.py    — guided_sample(): denoising-time PID loop
+  controller.py        — TestTimeController: 매 env step에서 act() 호출
+  action_correction.py — ActionCorrector: action-space residual
+  error_modes.py       — ErrorMode enum (NONE/EUCLIDEAN/MANIFOLD/ACTION/COMBINED)
+  rotation_guidance.py — SO(3) ablation registry</code></pre>
+
+</div><!-- .wrap -->
+
+<script>
+(function () {
+  const canvas  = document.getElementById('nl-canvas');
+  const ctx     = canvas.getContext('2d');
+
+  const slReal  = document.getElementById('sl-real');
+  const slCorr  = document.getElementById('sl-corr');
+  const lblReal = document.getElementById('lbl-real');
+  const lblCorr = document.getElementById('lbl-corr');
+  const rdUstar = document.getElementById('rd-ustar');
+  const rdCorr  = document.getElementById('rd-corr');
+  const rdEtau  = document.getElementById('rd-etau');
+
+  // q̂_prev is fixed at 0 on our number line (the reference point)
+  const Q_PREV = 0;
+  // domain: [-4, 3] in "units"
+  const DOMAIN_MIN = -4, DOMAIN_MAX = 3;
+
+  // css colours (pulled from CSS vars at runtime)
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function toX(val, W) {
+    return ((val - DOMAIN_MIN) / (DOMAIN_MAX - DOMAIN_MIN)) * W;
+  }
+
+  function sign(v) { return v >= 0 ? '+' : ''; }
+
+  function draw() {
+    const DPR = window.devicePixelRatio || 1;
+    const CSSw = canvas.parentElement.clientWidth - 48; // diagram-card padding
+    canvas.style.width  = CSSw + 'px';
+    canvas.style.height = '110px';
+    canvas.width  = CSSw * DPR;
+    canvas.height = 110 * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    const W = CSSw;
+    const H = 110;
+
+    const colBg    = cssVar('--surface');
+    const colText  = cssVar('--text');
+    const colMuted = cssVar('--muted');
+    const colBord  = cssVar('--border');
+    const colReal  = cssVar('--col-real');
+    const colPrev  = cssVar('--col-prev');
+    const colNat   = cssVar('--col-nat');
+    const colTgt   = cssVar('--col-tgt');
+    const colErr   = cssVar('--col-err');
+
+    ctx.clearRect(0, 0, W, H);
+
+    const qReal = parseFloat(slReal.value);
+    const corrT = parseFloat(slCorr.value);
+    const uStar = Q_PREV - qReal;           // q̂_prev − q_real
+    const qNat  = Q_PREV + corrT;           // q̂_τ (natural) = q̂_prev + corr_τ
+    const qTgt  = Q_PREV + uStar;           // q̂_τ (target)  = q̂_prev + u*
+    const eTau  = uStar - corrT;
+
+    // Update labels & readouts
+    lblReal.textContent = qReal.toFixed(1);
+    lblCorr.textContent = sign(corrT) + corrT.toFixed(1);
+    rdUstar.textContent = sign(uStar) + uStar.toFixed(2);
+    rdCorr.textContent  = sign(corrT) + corrT.toFixed(2);
+    rdEtau.textContent  = sign(eTau)  + eTau.toFixed(2);
+
+    const Y_AXIS = 54;   // y of the number line
+    const Y_LABEL = Y_AXIS + 18;
+    const Y_ARROW_TOP = Y_AXIS - 26;
+
+    // ── number line ──
+    ctx.strokeStyle = colBord;
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(16, Y_AXIS);
+    ctx.lineTo(W - 16, Y_AXIS);
+    ctx.stroke();
+
+    // tick marks
+    for (let v = DOMAIN_MIN; v <= DOMAIN_MAX; v += 1) {
+      const x = toX(v, W);
+      ctx.strokeStyle = colBord;
+      ctx.lineWidth   = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, Y_AXIS - 4);
+      ctx.lineTo(x, Y_AXIS + 4);
+      ctx.stroke();
+      if (v !== 0) {
+        ctx.fillStyle = colMuted;
+        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(v, x, Y_AXIS + 14);
+      }
+    }
+
+    // ── helper: draw an arc arrow between two x positions at a given y ──
+    function drawArrow(x1, x2, y, color, label, labelY) {
+      if (Math.abs(x2 - x1) < 2) return;
+      ctx.strokeStyle = color;
+      ctx.fillStyle   = color;
+      ctx.lineWidth   = 2;
+
+      // line
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+
+      // arrowhead
+      const dir = x2 > x1 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(x2, y);
+      ctx.lineTo(x2 - dir * 8, y - 4);
+      ctx.lineTo(x2 - dir * 8, y + 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // label
+      ctx.fillStyle = color;
+      ctx.font = '600 11px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, (x1 + x2) / 2, labelY);
+    }
+
+    const xReal = toX(qReal, W);
+    const xPrev = toX(Q_PREV, W);
+    const xNat  = toX(qNat,  W);
+    const xTgt  = toX(qTgt,  W);
+
+    // u* arrow: q̂_prev → q̂_target  (above axis)
+    const yU = Y_AXIS - 28;
+    drawArrow(xPrev, xTgt, yU, colErr, `u* = ${sign(uStar)}${uStar.toFixed(1)}`, yU - 8);
+
+    // corr_τ arrow: q̂_prev → q̂_nat  (below axis)
+    const yC = Y_AXIS + 30;
+    drawArrow(xPrev, xNat, yC, colNat, `corr_τ = ${sign(corrT)}${corrT.toFixed(1)}`, yC + 11);
+
+    // ê_τ arrow: q̂_nat → q̂_target  (below, dashed)
+    if (Math.abs(xTgt - xNat) > 2) {
+      ctx.setLineDash([4, 3]);
+      drawArrow(xNat, xTgt, yC, colTgt, `ê_τ = ${sign(eTau)}${eTau.toFixed(1)}`, yC + 11);
+      ctx.setLineDash([]);
+    }
+
+    // ── point markers ──
+    function drawDot(x, color, label, yLabel) {
+      ctx.beginPath();
+      ctx.arc(x, Y_AXIS, 5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = colBg;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = '600 10.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x, yLabel);
+    }
+
+    drawDot(xReal, colReal, 'q_real',  Y_AXIS - 10);
+    drawDot(xPrev, colPrev, 'q̂_prev',  Y_AXIS - 10);
+    drawDot(xNat,  colNat,  'q̂_τ',     Y_AXIS - 10);
+    drawDot(xTgt,  colTgt,  'target',   Y_AXIS - 10);
+  }
+
+  slReal.addEventListener('input', draw);
+  slCorr.addEventListener('input', draw);
+
+  // redraw on resize
+  let raf;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(draw);
+  });
+
+  draw();
+})();
+</script>
