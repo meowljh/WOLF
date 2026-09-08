@@ -50,6 +50,7 @@ import torch
 from src.correction.controller import TestTimeController
 from src.correction.error_modes import ErrorMode
 from src.correction.loco_controller import LocoController
+from src.correction.lora_normalizer import LoRAController
 from src.correction.pid import PIDController, PIDGains
 from src.diffuser.sampling.flow_sampler import flow_sample
 from src.diffuser.train_diffuser import load_diffuser
@@ -646,7 +647,7 @@ def evaluate(args: argparse.Namespace) -> None:
         if _controller_cls is LocoController
         else {}
     )
-    controller = _controller_cls(
+    inner_controller = _controller_cls(
         model=model,
         schedule=schedule,
         pid=pid,
@@ -667,6 +668,32 @@ def evaluate(args: argparse.Namespace) -> None:
         **_loco_kwargs,
     )
 
+    # -- wrap with LoRA correction if requested --
+    if args.correction_method == "lora":
+        obs_dim = model.obs_proj.in_features   # z_t dimensionality
+        print(
+            f"[test_diffuser] correction_method=lora  "
+            f"rank={args.lora_rank}  "
+            f"uncertainty_threshold={args.lora_uncertainty_threshold}  "
+            f"adapt_every={args.lora_adapt_every}"
+        )
+        controller = LoRAController(
+            inner_controller=inner_controller,
+            obs_dim=obs_dim,
+            lora_rank=args.lora_rank,
+            uncertainty_threshold=args.lora_uncertainty_threshold,
+            lora_adapt_every=args.lora_adapt_every,
+            lora_lambda_id=args.lora_lambda_id,
+            lora_lr=args.lora_lr,
+            lora_adapt_steps=args.lora_adapt_steps,
+            lora_buffer_size=args.lora_buffer_size,
+            uncertainty_tau_eval=args.lora_uncertainty_tau,
+            uncertainty_n_samples=args.lora_uncertainty_samples,
+            device=device,
+        )
+    else:
+        controller = inner_controller
+
     # -- disruption grid --
     if args.sweep_yaml:
         from src.envs.disruption_specs import load_sweep
@@ -684,7 +711,17 @@ def evaluate(args: argparse.Namespace) -> None:
     #   disruption_results.csv  — all perturbation conditions as rows
     #   gifs/<disruption_name>.gif
     w_tag = f"w{args.guidance_w:.2f}"
-    output_dir = os.path.join("artifacts", args.task, "evaluation", variant, w_tag)
+    if args.out_dir:
+        output_dir = args.out_dir
+    else:
+        artifact_root = os.environ.get("WOLF_ARTIFACT_ROOT", "artifacts")
+        task_family = spec.task_family
+        if task_family:
+            output_dir = os.path.join(artifact_root, task_family, args.task,
+                                      "evaluation", variant, w_tag)
+        else:
+            output_dir = os.path.join(artifact_root, args.task,
+                                      "evaluation", variant, w_tag)
     gif_dir = os.path.join(output_dir, "gifs")
     os.makedirs(output_dir, exist_ok=True)
     csv_path = os.path.join(output_dir, "disruption_results.csv")
@@ -911,5 +948,55 @@ if __name__ == "__main__":
              "by this many steps.  Default 1 (replan every step).",
     )
     parser.add_argument("--seed", type=int, default=0)
+
+    # -- correction method --
+    parser.add_argument(
+        "--correction_method", choices=["none", "lora"], default="none",
+        help="Observation correction method applied before the diffuser.\n"
+             "  none  — no correction (default, original behaviour)\n"
+             "  lora  — LoRA obs normalizer with online adaptation (see lora_normalizer.py)",
+    )
+    # LoRA hyper-parameters (only used when --correction_method lora)
+    parser.add_argument(
+        "--lora_rank", type=int, default=8,
+        help="LoRA rank r.  Larger = more expressive.  Default 8.",
+    )
+    parser.add_argument(
+        "--lora_uncertainty_threshold", type=float, default=0.5,
+        help="Uncertainty (inter-sample variance) threshold that triggers LoRA adaptation.",
+    )
+    parser.add_argument(
+        "--lora_adapt_every", type=int, default=20,
+        help="Check uncertainty and possibly adapt every N env steps.",
+    )
+    parser.add_argument(
+        "--lora_lambda_id", type=float, default=0.1,
+        help="Identity-regularization weight λ in the LoRA adaptation loss.",
+    )
+    parser.add_argument(
+        "--lora_lr", type=float, default=1e-3,
+        help="Learning rate for LoRA adaptation.",
+    )
+    parser.add_argument(
+        "--lora_adapt_steps", type=int, default=5,
+        help="Gradient steps per LoRA adaptation trigger.",
+    )
+    parser.add_argument(
+        "--lora_buffer_size", type=int, default=64,
+        help="Max observations buffered between LoRA adaptations.",
+    )
+    parser.add_argument(
+        "--lora_uncertainty_tau", type=int, default=100,
+        help="Noise level τ used by UncertaintyMonitor.  Mid-range (T//4 to T//2) is recommended.",
+    )
+    parser.add_argument(
+        "--lora_uncertainty_samples", type=int, default=5,
+        help="Number of independent denoising samples for uncertainty estimation.",
+    )
+
+    parser.add_argument(
+        "--out_dir", default=None,
+        help="Override output directory (default: auto from WOLF_ARTIFACT_ROOT + task family)",
+    )
     args = parser.parse_args()
     evaluate(args)

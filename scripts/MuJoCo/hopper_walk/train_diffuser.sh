@@ -2,7 +2,7 @@
 # Train diffuser for Hopper.
 #
 # Run AFTER collect.sh has produced the dataset.
-# Usage: bash scripts/hopper_walk/train_diffuser.sh [ddpm|flow_matching|igso3]
+# Usage: bash scripts/hopper_walk/train_diffuser.sh [ddpm|flow_matching|igso3] [cross]
 #
 # Hopper obs_dim=11, action_dim=3.
 # Longer horizon (32) captures full gait cycle (~1 sec at 25 Hz effective).
@@ -11,9 +11,10 @@ cd "$(dirname "$0")/../../.."
 
 ARTIFACT_ROOT=${WOLF_ARTIFACT_ROOT:-./artifacts}
 VARIANT=${1:-ddpm}
+CROSS_ATTN_FLAG=(); [[ "${2:-}" == "cross" ]] && CROSS_ATTN_FLAG=(--use_cross_attn)
 
-python -m src.diffuser.train_diffuser \
-    --dataset          "$ARTIFACT_ROOT/hopper_walk/dataset/diffuser_train.h5" \
+"D:/miniconda3/envs/wolf/python.exe" -m src.diffuser.train_diffuser \
+    --dataset          "$ARTIFACT_ROOT/MuJoCo/hopper_walk/dataset/diffuser_train.h5" \
     --task             hopper_walk \
     --variant          "$VARIANT" \
     --config           src/configs/diffuser/default.yaml \
@@ -25,4 +26,5 @@ python -m src.diffuser.train_diffuser \
     --eval_ddpm_steps  50 \
     --eval_k_exec      8 \
     --max_windows_per_epoch 500000 \
-    --delta_q
+    --delta_q \
+    "${CROSS_ATTN_FLAG[@]}"

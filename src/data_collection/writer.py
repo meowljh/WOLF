@@ -40,6 +40,7 @@ class TrajectoryWriter:
         q_ambient_dim: int = 5,
         action_dim: int = 4,
         append: bool = False,
+        use_relative_goal: bool = False,
     ):
         os.makedirs(os.path.dirname(h5_path) or ".", exist_ok=True)
         if not append and os.path.exists(h5_path):
@@ -48,6 +49,7 @@ class TrajectoryWriter:
         self.z_dim = z_dim
         self.q_ambient_dim = q_ambient_dim
         self.action_dim = action_dim
+        self.use_relative_goal = use_relative_goal
 
     def _ensure_datasets(self, f: h5py.File) -> None:
         if "q" in f:
@@ -73,6 +75,7 @@ class TrajectoryWriter:
         f.attrs["z_dim"] = self.z_dim
         f.attrs["q_ambient_dim"] = self.q_ambient_dim
         f.attrs["action_dim"] = self.action_dim
+        f.attrs["use_relative_goal"] = self.use_relative_goal
 
     def append_episode(
         self,

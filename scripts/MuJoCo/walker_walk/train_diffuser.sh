@@ -2,7 +2,7 @@
 # Train diffuser for Walker2d.
 #
 # Run AFTER collect.sh has produced the dataset.
-# Usage: bash scripts/walker_walk/train_diffuser.sh [ddpm|flow_matching|igso3]
+# Usage: bash scripts/walker_walk/train_diffuser.sh [ddpm|flow_matching|igso3] [cross]
 #
 # Walker2d obs_dim=17, action_dim=6.  Same horizon as Hopper.
 set -euo pipefail
@@ -10,6 +10,7 @@ cd "$(dirname "$0")/../../.."
 
 ARTIFACT_ROOT=${WOLF_ARTIFACT_ROOT:-./artifacts}
 VARIANT=${1:-ddpm}
+CROSS_ATTN_FLAG=(); [[ "${2:-}" == "cross" ]] && CROSS_ATTN_FLAG=(--use_cross_attn)
 
 python -m src.diffuser.train_diffuser \
     --dataset          "$ARTIFACT_ROOT/walker_walk/dataset/diffuser_train.h5" \
@@ -24,4 +25,5 @@ python -m src.diffuser.train_diffuser \
     --eval_ddpm_steps  50 \
     --eval_k_exec      8 \
     --max_windows_per_epoch 500000 \
-    --delta_q
+    --delta_q \
+    "${CROSS_ATTN_FLAG[@]}"

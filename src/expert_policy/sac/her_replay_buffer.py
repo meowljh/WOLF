@@ -35,8 +35,21 @@ class HERReplayBuffer:
         self._inner = ReplayBuffer(capacity, obs_base_dim + goal_dim, action_dim)
         self.obs_base_dim = obs_base_dim
         self.goal_dim = goal_dim
-        # unwrap TimeLimit (and any other wrappers) to reach the GoalEnv's compute_reward
-        self.env = env.unwrapped
+        # gymnasium 1.x removed Wrapper.__getattr__, so attribute delegation through
+        # wrapper layers no longer works.  Walk the chain to find the first env that
+        # directly exposes compute_reward:
+        #   - FrankaKitchenGoalWrapper defines it on the outer wrapper (numpy→dict)
+        #   - standard GoalEnvs define it on the unwrapped env (e.g. MujocoHandReachEnv
+        #     inherits it from BaseHandReachEnv / gymnasium_robotics.core.GoalEnv)
+        _e = env
+        while not hasattr(_e, 'compute_reward'):
+            inner = getattr(_e, 'env', None)
+            if inner is None:
+                raise AttributeError(
+                    f"No compute_reward found in wrapper chain for {type(env).__name__}"
+                )
+            _e = inner
+        self._cr_env = _e
         self.n_sampled_goals = n_sampled_goals
         self.strategy = strategy
 
@@ -67,7 +80,7 @@ class HERReplayBuffer:
                 new_goal = episode.achieved_goals[t_future]
                 # achieved_goals[t] = what was achieved AFTER step t (next_obs achieved_goal)
                 new_reward = float(
-                    self.env.compute_reward(episode.achieved_goals[t], new_goal, episode.infos[t])
+                    self._cr_env.compute_reward(episode.achieved_goals[t], new_goal, episode.infos[t])
                 )
                 # done=False for relabeled transitions: setting done based on reward
                 # is env-specific; False is conservative and avoids wrong terminal estimates.

@@ -1,0 +1,89 @@
+# Disruption sweep for Shadow Hand ManipulateBlock evaluation.
+#
+# Key research question: Does SO(3)-aware diffusion (igso3 / flow_matching) outperform
+# the Euclidean baseline (ddpm) under state and action perturbations?
+#
+# State noise corrupts the object quaternion observation → violates SO(3) manifold
+# → Riemannian models should be more robust to these perturbations.
+#
+# σ units: Gaussian std over the respective space.
+# HandManipulateBlockRotateZDense-v1: 61-dim observation, 20-dim action.
+env_name: HandManipulateBlockRotateZDense-v1
+
+sweep:
+  # ── State noise (corrupts observation, including object quaternion) ─────────
+  # Low noise: slight sensor drift (sim2real scenario)
+  - name: state_s002
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.02}
+
+  - name: state_s005
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: state_s010
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: state_s020
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: state_s050
+    robust_type: state
+    noise_factor: state
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── Action noise (corrupts tendon actuation commands) ─────────────────────
+  - name: action_s005
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: action_s010
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: action_s020
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}
+
+  - name: action_s050
+    robust_type: action
+    noise_factor: action
+    noise_type: gauss
+    overrides: {noise_sigma: 0.50}
+
+  # ── Dynamics noise (physics parameter perturbation) ───────────────────────
+  # Simulates friction/damping changes in sim2real transfer
+  - name: dynamics_s005
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.05}
+
+  - name: dynamics_s010
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.10}
+
+  - name: dynamics_s020
+    robust_type: dynamics
+    noise_factor: dynamics
+    noise_type: gauss
+    overrides: {noise_sigma: 0.20}

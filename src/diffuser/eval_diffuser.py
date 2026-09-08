@@ -41,7 +41,10 @@ def evaluate(args: argparse.Namespace) -> None:
     # Output directories resolved early so per-episode GIFs can be saved inline.
     ckpt_folder = os.path.basename(os.path.dirname(checkpoint))
     run_tag = f"k{args.k_exec}"
-    out_dir = os.path.join("artifacts", args.task, "evaluation", ckpt_folder, run_tag)
+    if args.out_dir:
+        out_dir = os.path.join(args.out_dir, ckpt_folder, run_tag)
+    else:
+        out_dir = os.path.join("artifacts", args.task, "evaluation", ckpt_folder, run_tag)
     gif_dir = os.path.join(out_dir, "gifs")
     os.makedirs(out_dir, exist_ok=True)
     if args.save_gif:
@@ -101,6 +104,7 @@ def evaluate(args: argparse.Namespace) -> None:
             done = truncated = False
             ep_reward = 0.0
             ep_frames: list = []
+            success = False
 
             while not (done or truncated):
                 if variant == "flow_matching":
@@ -137,10 +141,12 @@ def evaluate(args: argparse.Namespace) -> None:
                     action = actions[0, k].cpu().numpy()
                     obs, reward, done, truncated, info = env.step(action)
                     ep_reward += float(reward)
+                    if info.get("is_success", False):
+                        success = True
+                        done = True  # stop executing once goal achieved
                     z = _make_z(obs)
                 q_hat_prev = q_hat[0, k_exec - 1].cpu().numpy()
 
-            success = bool(info.get("is_success", False))
             n_success += int(success)
             returns.append(ep_reward)
 
@@ -192,5 +198,6 @@ if __name__ == "__main__":
     parser.add_argument("--k_exec", type=int, default=8,
                         help="Actions to execute per plan before replanning (default 8 = H/2 for horizon=16)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out_dir", default=None, help="Override output directory for results and GIFs")
     args = parser.parse_args()
     evaluate(args)

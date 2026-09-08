@@ -7,16 +7,17 @@ cd "$(dirname "$0")/../../.."
 
 ARTIFACT_ROOT=${WOLF_ARTIFACT_ROOT:-./artifacts}
 
-python -m src.data_collection.collect_locomotion_dataset \
+"D:/miniconda3/envs/wolf/python.exe" -m src.data_collection.collect_locomotion_dataset \
     --task               hopper_walk \
-    --expert_checkpoint  "$ARTIFACT_ROOT/hopper_walk/expert_policy/sac_best.pt" \
-    --episodes           10000 \
+    --expert_checkpoint  "$ARTIFACT_ROOT/MuJoCo/hopper_walk/expert_policy/best.pt" \
+    --n_success          5000 \
+    --episodes           25000 \
     --reward_threshold   2000
 # Deterministic rollout (default) for clean training signal.
 # ~8000 episodes expected at typical 80%+ success rate above threshold.
 
 echo ""
 echo "Visualising 10 sample episodes..."
-python -m src.data_collection.visualize_dataset \
+"D:/miniconda3/envs/wolf/python.exe" -m src.data_collection.visualize_dataset \
     --task       hopper_walk \
     --n_episodes 10

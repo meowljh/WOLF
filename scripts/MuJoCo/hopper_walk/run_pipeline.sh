@@ -8,12 +8,12 @@ cd "$(dirname "$0")/../../.."
 PYTHON="D:/miniconda3/envs/wolf/python.exe"
 
 ARTIFACT_ROOT=${WOLF_ARTIFACT_ROOT:-./artifacts}
-LOG_FILE="$ARTIFACT_ROOT/hopper_walk/pipeline.log"
-H5="$ARTIFACT_ROOT/hopper_walk/dataset/diffuser_train.h5"
-GIF_DIR="$ARTIFACT_ROOT/hopper_walk/dataset/viz_gifs"
-CKPT="$ARTIFACT_ROOT/hopper_walk/diffuser/ddpm/best.pt"
-W0_CSV="$ARTIFACT_ROOT/hopper_walk/evaluation/ddpm/w0.00/disruption_results.csv"
-W3_CSV="$ARTIFACT_ROOT/hopper_walk/evaluation/ddpm/w0.30/disruption_results.csv"
+LOG_FILE="$ARTIFACT_ROOT/MuJoCo/hopper_walk/pipeline.log"
+H5="$ARTIFACT_ROOT/MuJoCo/hopper_walk/dataset/diffuser_train.h5"
+GIF_DIR="$ARTIFACT_ROOT/MuJoCo/hopper_walk/dataset/viz_gifs"
+CKPT="$ARTIFACT_ROOT/MuJoCo/hopper_walk/diffuser/ddpm/best.pt"
+W0_CSV="$ARTIFACT_ROOT/MuJoCo/hopper_walk/evaluation/ddpm/w0.00/disruption_results.csv"
+W3_CSV="$ARTIFACT_ROOT/MuJoCo/hopper_walk/evaluation/ddpm/w0.30/disruption_results.csv"
 
 log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$LOG_FILE"; }
 log "=== Hopper pipeline started ==="
@@ -40,7 +40,7 @@ if [ -f "$CKPT" ]; then
 else
     log "PHASE_TRAIN_START"
     "$PYTHON" -m src.diffuser.train_diffuser \
-        --dataset          "$ARTIFACT_ROOT/hopper_walk/dataset/diffuser_train.h5" \
+        --dataset          "$ARTIFACT_ROOT/MuJoCo/hopper_walk/dataset/diffuser_train.h5" \
         --task             hopper_walk \
         --variant          ddpm \
         --config           src/configs/diffuser/default.yaml \
@@ -64,7 +64,7 @@ else
     "$PYTHON" -m src.diffuser.test_diffuser \
         --task                hopper_walk \
         --variant             ddpm \
-        --checkpoint          "$ARTIFACT_ROOT/hopper_walk/diffuser/ddpm/best.pt" \
+        --checkpoint          "$ARTIFACT_ROOT/MuJoCo/hopper_walk/diffuser/ddpm/best.pt" \
         --sweep_yaml          src/configs/disruption_sweeps/hopper_walk.yaml \
         --guidance_w          0.0 \
         --episodes            20 \
@@ -84,7 +84,7 @@ else
     "$PYTHON" -m src.diffuser.test_diffuser \
         --task                hopper_walk \
         --variant             ddpm \
-        --checkpoint          "$ARTIFACT_ROOT/hopper_walk/diffuser/ddpm/best.pt" \
+        --checkpoint          "$ARTIFACT_ROOT/MuJoCo/hopper_walk/diffuser/ddpm/best.pt" \
         --sweep_yaml          src/configs/disruption_sweeps/hopper_walk.yaml \
         --guidance_w          0.3 \
         --episodes            20 \

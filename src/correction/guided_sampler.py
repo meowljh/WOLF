@@ -92,6 +92,53 @@ def _make_ddim_schedule(
     return ts, tau_prev_seq
 
 
+def _project_obs_step(
+    model: TrajectoryDiffuser,
+    z_t: torch.Tensor,
+    x_hat_0: torch.Tensor,
+    tau: int,
+    alpha_bar_tau: torch.Tensor,
+    sigma_tau: torch.Tensor,
+    n_steps: int,
+    lr: float,
+    lam: float,
+) -> torch.Tensor:
+    """Project z_t toward the valid observation manifold using the diffuser as a prior.
+
+    Uses the current Tweedie estimate x_hat_0 as a proxy for the clean trajectory.
+    Minimises:
+        L(z) = ‖ε_θ(√ᾱ·x̂₀ + σ·ε, τ, z) − ε‖²  +  λ·‖z − z_noisy‖²
+                ──────────────────────────────────      ─────────────────
+                manifold score consistency               anchor (no drift)
+
+    The model weights are frozen; only z receives gradient updates.
+    Returns updated z (detached from graph).
+    """
+    sqrt_ab = torch.sqrt(alpha_bar_tau)
+
+    with torch.enable_grad():
+        z = z_t.clone().requires_grad_(True)
+        z_anchor = z_t.detach()
+        tau_batch = torch.full(
+            (z.shape[0],), tau, dtype=torch.long, device=z.device
+        )
+
+        for _ in range(n_steps):
+            # Re-noise the Tweedie estimate to noise level τ
+            noise = torch.randn_like(x_hat_0)
+            x_noised = sqrt_ab * x_hat_0.detach() + sigma_tau * noise
+
+            # Predicted noise under candidate z; gradient flows through z only
+            eps_pred = model(x_noised, tau_batch, z)
+
+            score_loss  = ((eps_pred - noise) ** 2).mean()
+            anchor_loss = lam * ((z - z_anchor) ** 2).mean()
+            (grad,) = torch.autograd.grad(score_loss + anchor_loss, z)
+            z = (z - lr * grad).detach().requires_grad_(True)
+
+    return z.detach()
+
+
 @torch.no_grad()
 def guided_sample(
     model: TrajectoryDiffuser,
@@ -114,6 +161,11 @@ def guided_sample(
     delta_q_model: bool = False,
     x_init: torch.Tensor | None = None,
     start_tau: int | None = None,
+    z_proj_steps: int = 0,
+    z_proj_lr: float = 0.01,
+    z_proj_lam: float = 0.1,
+    z_proj_interval: int = 1,
+    z_proj_tau_max: int | None = None,
 ) -> torch.Tensor:
     """Full denoising-time PID-guided reverse diffusion loop (τ: T→0).
 
@@ -151,12 +203,20 @@ def guided_sample(
         start_tau:            Noise level (0 < start_tau < T) of x_init.  Denoising runs
                               only from start_tau down to 0, skipping the noisier steps.
                               Has no effect when x_init is None.
+        z_proj_steps:         Number of gradient steps per observation projection call
+                              (0 = disabled, default).  Each call adds one forward pass.
+        z_proj_lr:            Learning rate for z projection gradient steps (default 0.01).
+        z_proj_lam:           Anchor weight λ keeping z close to z_noisy (default 0.1).
+        z_proj_interval:      Apply projection every N denoising steps (default 1 = every step).
+        z_proj_tau_max:       Only apply projection when τ ≤ this value.  None = always.
+                              Setting to schedule.num_timesteps//2 restricts projection to the
+                              second half of denoising where Tweedie is more reliable.
     """
     device = z_t.device
     horizon = model.horizon
     batch = z_t.shape[0]
 
-    if model.condition_on_success and success is None:
+    if getattr(model, "condition_on_success", False) and success is None:
         success = torch.ones(batch, dtype=torch.long, device=device)
 
     # Normalizer slices (q dims only — guidance bias lives in q space).
@@ -233,6 +293,33 @@ def guided_sample(
         # ------------------------------------------------------------------ #
         # Tweedie x̂₀ estimate — needed by all branches and the guidance step.
         x_hat_0 = (x_tau - sigma_tau * eps) / sqrt_ab   # (batch, H, step_dim)
+
+        # ── Observation projection ──────────────────────────────────────────
+        # Project z_t toward the valid observation manifold M_z learned by the
+        # prior.  Applied only when enabled (z_proj_steps > 0) and when Tweedie
+        # is reliable enough (τ ≤ z_proj_tau_max).
+        _tau_ok = (z_proj_tau_max is None) or (tau <= z_proj_tau_max)
+        if (
+            z_proj_steps > 0
+            and not bypass
+            and _tau_ok
+            and step_i % z_proj_interval == 0
+        ):
+            z_t = _project_obs_step(
+                model, z_t, x_hat_0, tau,
+                alpha_bar_tau=alpha_bar_tau,
+                sigma_tau=sigma_tau,
+                n_steps=z_proj_steps,
+                lr=z_proj_lr,
+                lam=z_proj_lam,
+            )
+            # Re-run model with projected z and refresh Tweedie estimate
+            raw_pred = model(x_tau, tau_batch, z_t, success=success)
+            if prediction_type == "x0":
+                eps = (x_tau - sqrt_ab * raw_pred) / (sigma_tau + 1e-8)
+            else:
+                eps = raw_pred
+            x_hat_0 = (x_tau - sigma_tau * eps) / sqrt_ab
 
         if bypass:
             # First control step or zero guidance: no correction.

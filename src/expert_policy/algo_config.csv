@@ -1,0 +1,20 @@
+task,family,algo,reward_type,use_her,n_sampled_goals,total_timesteps,notes
+fetch_reach,Fetch,ddpg,sparse,True,4,500000,Plappert 2018 original DDPG+HER; easiest Fetch task
+fetch_push,Fetch,ddpg,sparse,True,4,1000000,DDPG+HER; object must be pushed to target
+fetch_pick_and_place,Fetch,tqc,sparse,True,4,2000000,TQC+HER; grasping hard but random policy occasionally succeeds — HER effective
+fetch_slide,Fetch,tqc,sparse,True,4,3000000,TQC+HER; hardest Fetch — long-range sliding
+shadow_reach,Shadow,sac,dense,False,0,1000000,SAC+dense (no HER); 2mm threshold unreachable by random exploration → HER useless
+shadow_manipulate_block,Shadow,tqc,dense,False,0,5000000,TQC+dense (no HER); env=HandManipulateBlockRotateZDense-v1; 0% random success → HER useless
+shadow_manipulate_egg,Shadow,tqc,dense,False,0,5000000,TQC+dense (no HER); env=HandManipulateEggRotateDense-v1; harder than block (spherical instability)
+shadow_manipulate_pen,Shadow,tqc,dense,False,0,5000000,TQC+dense (no HER); env=HandManipulatePenRotateDense-v1; hardest Shadow task (elongated)
+adroit_pen,Adroit,dapg,sparse,False,0,1000000,DAPG: BC 50K on 25 human demos + SAC fine-tune with demo replay
+adroit_door,Adroit,dapg,sparse,False,0,2000000,DAPG: BC 50K on 25 human demos + SAC fine-tune with demo replay
+adroit_hammer,Adroit,dapg,sparse,False,0,2000000,DAPG: BC 50K on 25 human demos + SAC fine-tune with demo replay
+adroit_relocate,Adroit,dapg,sparse,False,0,2000000,DAPG: BC 50K on 25 human demos + SAC fine-tune with demo replay
+franka_kitchen,Franka,dapg,dense,False,0,2000000,DAPG: BC 50K on 160K Minari demos (complete+partial) + SAC fine-tune; no HER (continuous goal state)
+hopper_walk,MuJoCo,sac,dense,False,0,2000000,SAC+dense; reward_threshold=2000; uses train_sac_locomotion.py
+half_cheetah,MuJoCo,sac,dense,False,0,2000000,SAC+dense; reward_threshold=6000; uses train_sac_locomotion.py
+walker_walk,MuJoCo,sac,dense,False,0,2000000,SAC+dense; reward_threshold=3000; uses train_sac_locomotion.py
+ant_walk,MuJoCo,sac,dense,False,0,3000000,SAC+dense; reward_threshold=4000; SO(3) body quat in manifold; uses train_sac_locomotion.py
+robosuite_lift,RoboSuite,sac,dense,False,0,1000000,SAC+dense; native staged reward from RoboSuite; uses train_sac_her.py (no HER active)
+robosuite_pick_place_can,RoboSuite,tqc,dense,False,0,2000000,TQC+dense; pick-and-place harder than lift — distributional Q helps; uses train_sac_her.py (no HER active)

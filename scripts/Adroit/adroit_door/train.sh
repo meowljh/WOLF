@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Train SAC expert policy — Adroit Door (non-GoalEnv, dense reward)
-# Usage: bash scripts/adroit_door/train.sh
+# Train DAPG expert policy — Adroit Door
+#
+# BC pretraining on 25 human demos + SAC fine-tuning with demo replay.
+# D4RL demo data is auto-downloaded via minari on first run.
+# Expected: success_rate >= 0.50 by 2M steps.
+#
+# Usage: bash scripts/Adroit/adroit_door/train.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
-python -m src.expert_policy.train_sac_her \
+python -m src.expert_policy.train_expert \
     --task adroit_door \
-    --policy_type gmm \
-    --total_timesteps 1000000 \
-    --gradient_steps 5 \
-    --warmup_steps 5000 \
+    --algo dapg \
+    --total_timesteps 2000000 \
+    --gradient_steps 1 \
+    --warmup_steps 0 \
+    --bc_steps 50000 \
+    --bc_lr 1e-3 \
     --eval_freq 10000 \
     --eval_episodes 20 \
-    --save_freq 100000 \
+    --save_freq 250000 \
+    --early_stop_patience 0 \
     --seed 0
-# Non-GoalEnv: uses plain ReplayBuffer (no HER)

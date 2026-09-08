@@ -1,0 +1,596 @@
+<title>Shadow Pen Pipeline</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+  :root {
+    --bg:       #0e1318;
+    --surf:     #161d27;
+    --card:     #1c2638;
+    --border:   #2d3e52;
+    --text:     #c9d5e0;
+    --muted:    #5a7087;
+    --kin:      #38bdf8;
+    --euc:      #fb923c;
+    --success:  #4ade80;
+    --running:  #facc15;
+    --failed:   #f87171;
+    --pending:  #3a4d5c;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --font-body: 'IBM Plex Sans', system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg:     #f0f4f8;
+      --surf:   #ffffff;
+      --card:   #ffffff;
+      --border: #d0dce8;
+      --text:   #1a2c3d;
+      --muted:  #6c8aa0;
+      --pending:#c5d4df;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg:     #f0f4f8;
+    --surf:   #ffffff;
+    --card:   #ffffff;
+    --border: #d0dce8;
+    --text:   #1a2c3d;
+    --muted:  #6c8aa0;
+    --pending:#c5d4df;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+
+  /* ── header ── */
+  .site-header {
+    background: linear-gradient(135deg, #0a101a 0%, #0e1d30 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 28px 40px 24px;
+  }
+  .header-row { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+  .header-title { font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: #e8f4ff; letter-spacing: -0.5px; }
+  .header-sub   { margin-top: 4px; font-size: 13px; color: var(--muted); }
+  .badge-row    { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 20px; font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+  .badge-kin    { background: rgba(56,189,248,.15); border: 1px solid rgba(56,189,248,.4); color: var(--kin); }
+  .badge-euc    { background: rgba(251,146,60,.15);  border: 1px solid rgba(251,146,60,.4);  color: var(--euc); }
+  .badge-env    { background: rgba(255,255,255,.05); border: 1px solid var(--border); color: var(--muted); }
+  .meta-time   { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+  /* ── layout ── */
+  .container { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  /* ── section heads ── */
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin: 36px 0 16px; }
+  .section-head h2 { font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .section-head .rule { flex: 1; height: 1px; background: var(--border); }
+
+  /* ── phase timeline ── */
+  .timeline {
+    display: flex; gap: 0; align-items: center;
+    background: var(--surf); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px 20px; overflow-x: auto;
+  }
+  .tl-item { display: flex; align-items: center; flex-shrink: 0; }
+  .tl-node {
+    display: flex; flex-direction: column; align-items: center;
+    gap: 5px; padding: 0 16px;
+  }
+  .tl-dot {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+    border: 2px solid currentColor; transition: all .2s;
+  }
+  .tl-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); text-align: center; max-width: 72px; line-height: 1.3; }
+  .tl-connector { width: 32px; height: 2px; background: var(--border); flex-shrink: 0; }
+
+  /* status colours */
+  .s-done    { color: var(--success); background: rgba(74,222,128,.1); }
+  .s-running { color: var(--running); background: rgba(250,204,21,.1); animation: pulse 1.6s ease-in-out infinite; }
+  .s-failed  { color: var(--failed);  background: rgba(248,113,113,.1); }
+  .s-pending { color: var(--pending); background: transparent; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+
+  /* ── phase cards ── */
+  .phase-cards { display: flex; flex-direction: column; gap: 12px; }
+  .phase-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 22px;
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 680px) { .phase-card { grid-template-columns: 1fr; } }
+  .phase-card.s-done    { border-left: 3px solid var(--success); }
+  .phase-card.s-running { border-left: 3px solid var(--running); }
+  .phase-card.s-failed  { border-left: 3px solid var(--failed);  }
+  .phase-card.s-pending { border-left: 3px solid var(--border);  opacity: .65; }
+
+  .pc-left { display: flex; flex-direction: column; gap: 6px; }
+  .pc-tag   { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .pc-title { font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.3; }
+  .pc-status-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 10px; font-weight: 600; margin-top: 2px; }
+  .pc-ts { font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-top: 4px; }
+
+  .pc-right { display: flex; flex-direction: column; gap: 12px; }
+  .pc-desc { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .metrics-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .metric-chip {
+    background: var(--surf); border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 110px;
+  }
+  .metric-label { font-family: var(--font-mono); font-size: 9px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .metric-val { font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--text); }
+  .metric-val.kin { color: var(--kin); }
+  .metric-val.euc { color: var(--euc); }
+
+  /* ── mini bar chart ── */
+  .mini-bar-wrap { margin-top: 4px; }
+  .mini-bar-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+  .mini-bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+  .mini-bar-name { font-family: var(--font-mono); font-size: 10px; width: 90px; color: var(--muted); flex-shrink: 0; text-align: right; }
+  .mini-bar-track { flex: 1; height: 8px; background: var(--surf); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
+  .mini-bar-fill  { height: 100%; border-radius: 4px; transition: width .4s ease; }
+  .mini-bar-fill.kin { background: var(--kin); }
+  .mini-bar-fill.euc { background: var(--euc); }
+  .mini-bar-num { font-family: var(--font-mono); font-size: 10px; color: var(--text); min-width: 36px; }
+
+  /* ── comparison section ── */
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 680px) { .compare-grid { grid-template-columns: 1fr; } }
+  .compare-panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px;
+  }
+  .compare-panel.kin-panel { border-top: 2px solid var(--kin); }
+  .compare-panel.euc-panel { border-top: 2px solid var(--euc); }
+  .compare-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .compare-title span { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .dot-kin { width: 8px; height: 8px; border-radius: 50%; background: var(--kin); flex-shrink: 0; }
+  .dot-euc { width: 8px; height: 8px; border-radius: 50%; background: var(--euc); flex-shrink: 0; }
+
+  /* ── ablation table ── */
+  .ablation-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .ablation-table th { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+  .ablation-table td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.04); vertical-align: middle; }
+  .ablation-table tr:last-child td { border-bottom: none; }
+  .ablation-table tr:hover td { background: rgba(255,255,255,.03); }
+  .cond-label { font-family: var(--font-mono); font-size: 11px; font-weight: 600; }
+  .progress-bar-cell { width: 120px; }
+  .result-bar-wrap { display: flex; align-items: center; gap: 6px; }
+  .result-bar-track { flex: 1; height: 6px; background: var(--surf); border-radius: 3px; overflow: hidden; border: 1px solid var(--border); }
+  .result-bar-fill  { height: 100%; border-radius: 3px; }
+  .result-bar-fill.kin { background: var(--kin); }
+  .result-bar-fill.euc { background: var(--euc); }
+  .result-num { font-family: var(--font-mono); font-size: 11px; color: var(--text); min-width: 32px; }
+  .pending-cell { color: var(--muted); font-family: var(--font-mono); font-size: 10px; }
+
+  /* ── refresh button ── */
+  .refresh-row { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .btn-refresh {
+    background: none; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 6px; padding: 6px 14px; font-family: var(--font-mono); font-size: 11px;
+    cursor: pointer; transition: all .15s;
+  }
+  .btn-refresh:hover { border-color: var(--kin); color: var(--kin); }
+  .last-updated { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+  /* ── scrollable table wrapper ── */
+  .scroll-x { overflow-x: auto; }
+</style>
+
+<header class="site-header">
+  <div class="header-row">
+    <div>
+      <div class="header-title">Shadow Manipulate Pen — Research Pipeline</div>
+      <div class="header-sub">Kinematic SO(3) vs Euclidean representation · diffuser training · perturbation analysis</div>
+      <div class="badge-row">
+        <span class="badge badge-kin">■ Kinematic  45-dim SO(3)</span>
+        <span class="badge badge-euc">■ Euclidean  31-dim flat</span>
+        <span class="badge badge-env">HandManipulatePenRotateDense-v1</span>
+      </div>
+    </div>
+    <div class="meta-time" id="meta-time">—</div>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="refresh-row">
+    <span class="last-updated" id="last-updated-label">마지막 업데이트: —</span>
+    <button class="btn-refresh" onclick="renderAll()">↻ 새로고침</button>
+  </div>
+
+  <!-- Phase timeline -->
+  <div class="section-head"><h2>진행 상황</h2><div class="rule"></div></div>
+  <div class="timeline" id="timeline"></div>
+
+  <!-- Phase cards -->
+  <div class="section-head"><h2>단계별 결과</h2><div class="rule"></div></div>
+  <div class="phase-cards" id="phase-cards"></div>
+
+  <!-- Kin vs Euc comparison -->
+  <div class="section-head"><h2>Kin vs Euc 비교</h2><div class="rule"></div></div>
+  <div class="compare-grid" id="compare-grid"></div>
+
+  <!-- Guidance ablation -->
+  <div class="section-head"><h2>Guidance Ablation</h2><div class="rule"></div></div>
+  <div class="scroll-x"><table class="ablation-table" id="ablation-table"></table></div>
+
+</div>
+
+<script>
+// ── Pipeline State ─────────────────────────────────────────────────────────
+// This object is updated by shadow_pen_pipeline.py via _write_report().
+// Re-deploy the artifact with updated PIPELINE_STATE after each phase.
+const PIPELINE_STATE = {
+  updated_at: "2026-09-07T00:00:00",
+  phases: {
+    expert:             { status: "pending",  ts: null, metrics: {} },
+    collect_kin:        { status: "pending",  ts: null, metrics: {} },
+    collect_euc:        { status: "pending",  ts: null, metrics: {} },
+    diffuser_kin:       { status: "pending",  ts: null, metrics: {} },
+    diffuser_euc:       { status: "pending",  ts: null, metrics: {} },
+    eval_perturbed_kin: { status: "pending",  ts: null, metrics: {} },
+    eval_perturbed_euc: { status: "pending",  ts: null, metrics: {} },
+    analysis:           { status: "pending",  ts: null, metrics: {} },
+    ablation_kin:       { status: "pending",  ts: null, metrics: {} },
+    ablation_euc:       { status: "pending",  ts: null, metrics: {} },
+  },
+  ablation_results: {
+    kin: {},   // { G0_none: {perturbed_success: 0.12}, G1M1_pid_logmap: {...}, ... }
+    euc: {},
+  },
+};
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+function statusClass(s) {
+  if (s === "done")    return "s-done";
+  if (s === "running") return "s-running";
+  if (s === "failed")  return "s-failed";
+  return "s-pending";
+}
+function statusLabel(s) {
+  if (s === "done")    return "✓ 완료";
+  if (s === "running") return "⟳ 실행중";
+  if (s === "failed")  return "✗ 실패";
+  return "○ 대기";
+}
+function fmt(v, decimals=3) {
+  if (v === null || v === undefined || v === "") return "—";
+  return (typeof v === "number") ? v.toFixed(decimals) : v;
+}
+function pct(v) {
+  if (v === null || v === undefined) return "—";
+  return (v * 100).toFixed(1) + "%";
+}
+function shortTs(ts) {
+  if (!ts) return "";
+  return ts.replace("T", " ").substring(0, 16);
+}
+
+// ── Timeline ───────────────────────────────────────────────────────────────
+const TL_NODES = [
+  { key: "expert",             label: "1\nExpert" },
+  { key: "collect_kin",        label: "2a\nCollect Kin" },
+  { key: "collect_euc",        label: "2b\nCollect Euc" },
+  { key: "diffuser_kin",       label: "3a\nDiffuser Kin" },
+  { key: "diffuser_euc",       label: "3b\nDiffuser Euc" },
+  { key: "eval_perturbed_kin", label: "4a\nEval Kin" },
+  { key: "eval_perturbed_euc", label: "4b\nEval Euc" },
+  { key: "analysis",           label: "5\nAnalysis" },
+  { key: "ablation_kin",       label: "6a\nAblation Kin" },
+  { key: "ablation_euc",       label: "6b\nAblation Euc" },
+];
+
+function renderTimeline() {
+  const el = document.getElementById("timeline");
+  const s = PIPELINE_STATE.phases;
+  let html = "";
+  TL_NODES.forEach((node, i) => {
+    const status = (s[node.key] || {}).status || "pending";
+    const sc = statusClass(status);
+    const lines = node.label.split("\n");
+    html += `<div class="tl-item">
+      <div class="tl-node">
+        <div class="tl-dot ${sc}">${lines[0]}</div>
+        <div class="tl-label">${lines[1]}</div>
+      </div>
+    </div>`;
+    if (i < TL_NODES.length - 1) {
+      html += `<div class="tl-connector"></div>`;
+    }
+  });
+  el.innerHTML = html;
+}
+
+// ── Phase Cards ────────────────────────────────────────────────────────────
+const PHASE_DEFS = [
+  {
+    key: "expert",
+    tag: "Phase 1",
+    title: "Expert Policy (TQC + dense, 1M steps)",
+    desc: "Shadow Manipulate Pen 환경에서 TQC + dense reward로 전문가 정책 훈련. Kinematic/Euclidean 두 variant가 이 단일 체크포인트를 공유한다.",
+    metrics: m => [
+      { label: "Success Rate", val: pct(m.success_rate), cls: "" },
+      { label: "Mean Return",  val: fmt(m.mean_return, 1), cls: "" },
+      { label: "Steps",        val: m.steps ? (m.steps/1000).toFixed(0)+"K" : "—", cls: "" },
+    ],
+  },
+  {
+    key: "collect_kin",
+    tag: "Phase 2a",
+    title: "Dataset Collection — Kinematic (45-dim SO(3))",
+    desc: "obs_to_q: 7×SO(3) quat + 10×scalar + obj_pos(3) + obj_quat(4) = 45-dim. JointTokenDiffuser의 학습 데이터.",
+    metrics: m => [
+      { label: "성공 에피소드", val: fmt(m.n_success, 0), cls: "kin" },
+      { label: "전체 에피소드", val: fmt(m.n_total, 0), cls: "" },
+    ],
+  },
+  {
+    key: "collect_euc",
+    tag: "Phase 2b",
+    title: "Dataset Collection — Euclidean (31-dim flat)",
+    desc: "obs_to_q: joints(24) + obj_pos(3) + obj_quat(4) = 31-dim. TrajectoryDiffuser의 학습 데이터.",
+    metrics: m => [
+      { label: "성공 에피소드", val: fmt(m.n_success, 0), cls: "euc" },
+      { label: "전체 에피소드", val: fmt(m.n_total, 0), cls: "" },
+    ],
+  },
+  {
+    key: "diffuser_kin",
+    tag: "Phase 3a",
+    title: "JointTokenDiffuser Training — Kinematic",
+    desc: "Per-joint SO(3) token model. 각 관절이 독립적인 토큰 → cross-attention으로 goal에 중요한 관절 해석 가능.",
+    metrics: m => [
+      { label: "Best Val Loss", val: fmt(m.best_val_loss), cls: "kin" },
+      { label: "Epochs",        val: fmt(m.epochs, 0), cls: "" },
+    ],
+  },
+  {
+    key: "diffuser_euc",
+    tag: "Phase 3b",
+    title: "TrajectoryDiffuser Training — Euclidean",
+    desc: "Flat (H, step_dim) tokenization. 31-dim q + 20-dim action = 51-dim step.",
+    metrics: m => [
+      { label: "Best Val Loss", val: fmt(m.best_val_loss), cls: "euc" },
+      { label: "Epochs",        val: fmt(m.epochs, 0), cls: "" },
+    ],
+  },
+  {
+    key: "eval_perturbed_kin",
+    tag: "Phase 4a",
+    title: "Perturbed Eval — Kinematic (w=0)",
+    desc: "Rotation noise perturbation, guidance 없음 (baseline). Kinematic representation이 얼마나 robust한지 측정.",
+    metrics: m => [
+      { label: "Nominal SR",   val: pct(m.nominal_success), cls: "kin" },
+      { label: "Perturbed SR", val: pct(m.perturbed_success), cls: "" },
+      { label: "SR Drop",      val: m.success_drop !== undefined ? ("−" + pct(m.success_drop)) : "—", cls: "" },
+    ],
+  },
+  {
+    key: "eval_perturbed_euc",
+    tag: "Phase 4b",
+    title: "Perturbed Eval — Euclidean (w=0)",
+    desc: "동일 조건에서 Euclidean diffuser의 perturbation robustness. Kin과 비교하여 representation 자체 효과 측정.",
+    metrics: m => [
+      { label: "Nominal SR",   val: pct(m.nominal_success), cls: "euc" },
+      { label: "Perturbed SR", val: pct(m.perturbed_success), cls: "" },
+      { label: "SR Drop",      val: m.success_drop !== undefined ? ("−" + pct(m.success_drop)) : "—", cls: "" },
+    ],
+  },
+  {
+    key: "analysis",
+    tag: "Phase 5",
+    title: "Latent / Attention Analysis",
+    desc: "JointTokenDiffuser: per-joint cross-attention heatmap (어느 관절이 goal에 집중하는가). PCA: perturbed z_t가 train distribution에서 얼마나 이탈하는가.",
+    metrics: () => [],
+  },
+  {
+    key: "ablation_kin",
+    tag: "Phase 6a",
+    title: "Guidance Ablation — Kinematic (G0–G5 + M1/M2)",
+    desc: "G0(no guidance) / G1-M1(Log map PID) / G1-M2(energy autograd PID) / G2(LoRA) / G3(prior proj) / G4(LoRA+PID) / G5(proj+PID)",
+    metrics: () => [],
+  },
+  {
+    key: "ablation_euc",
+    tag: "Phase 6b",
+    title: "Guidance Ablation — Euclidean (G0–G5)",
+    desc: "G0(no guidance) / G1(PID flat) / G2(LoRA) / G3(prior proj) / G4(LoRA+PID) / G5(proj+PID)",
+    metrics: () => [],
+  },
+];
+
+function renderPhaseCards() {
+  const el = document.getElementById("phase-cards");
+  const s = PIPELINE_STATE.phases;
+  let html = "";
+  PHASE_DEFS.forEach(def => {
+    const phase = s[def.key] || { status: "pending", ts: null, metrics: {} };
+    const sc = statusClass(phase.status);
+    const m = phase.metrics || {};
+    const chips = def.metrics(m);
+    const chipHtml = chips.length ? `<div class="metrics-grid">${
+      chips.map(c => `<div class="metric-chip">
+        <div class="metric-label">${c.label}</div>
+        <div class="metric-val ${c.cls}">${c.val}</div>
+      </div>`).join("")
+    }</div>` : "";
+
+    html += `<div class="phase-card ${sc}">
+      <div class="pc-left">
+        <div class="pc-tag">${def.tag}</div>
+        <div class="pc-title">${def.title}</div>
+        <span class="pc-status-badge ${sc}" style="background:rgba(0,0,0,.3)">${statusLabel(phase.status)}</span>
+        ${phase.ts ? `<div class="pc-ts">${shortTs(phase.ts)}</div>` : ""}
+      </div>
+      <div class="pc-right">
+        <div class="pc-desc">${def.desc}</div>
+        ${chipHtml}
+      </div>
+    </div>`;
+  });
+  el.innerHTML = html;
+}
+
+// ── Kin vs Euc Comparison ─────────────────────────────────────────────────
+function renderCompare() {
+  const el = document.getElementById("compare-grid");
+  const s = PIPELINE_STATE.phases;
+
+  const kinM  = (s.eval_perturbed_kin || {}).metrics  || {};
+  const eucM  = (s.eval_perturbed_euc || {}).metrics  || {};
+  const kinDM = (s.diffuser_kin || {}).metrics  || {};
+  const eucDM = (s.diffuser_euc || {}).metrics  || {};
+
+  function panelRows(m, dm, cls) {
+    const rows = [
+      ["nominal_success",   "Nominal Success Rate",   v => pct(v)],
+      ["perturbed_success", "Perturbed Success Rate", v => pct(v)],
+      ["success_drop",      "Success Rate Drop",      v => "−"+pct(v)],
+    ];
+    return rows.map(([key, label, fmt]) => {
+      const v = m[key];
+      const pctFill = (typeof v === "number") ? Math.min(v * 100, 100) : 0;
+      const display = (typeof v === "number") ? fmt(v) : "—";
+      return `<div class="mini-bar-row">
+        <div class="mini-bar-name" style="width:160px;text-align:left;">${label}</div>
+        <div class="mini-bar-track"><div class="mini-bar-fill ${cls}" style="width:${pctFill}%"></div></div>
+        <div class="mini-bar-num">${display}</div>
+      </div>`;
+    }).join("") + `<div class="mini-bar-row" style="margin-top:8px">
+        <div class="mini-bar-name" style="width:160px;text-align:left;color:var(--muted)">Best Val Loss</div>
+        <div class="mini-bar-track" style="max-width:80px"><div class="mini-bar-fill ${cls}" style="width:${dm.best_val_loss ? 40 : 0}%"></div></div>
+        <div class="mini-bar-num">${fmt2(dm.best_val_loss)}</div>
+      </div>`;
+  }
+
+  function fmt2(v) { return (typeof v === "number") ? v.toFixed(4) : "—"; }
+
+  el.innerHTML = `
+    <div class="compare-panel kin-panel">
+      <div class="compare-title"><div class="dot-kin"></div><span style="color:var(--kin)">Kinematic SO(3) — JointTokenDiffuser</span></div>
+      ${panelRows(kinM, kinDM, "kin")}
+    </div>
+    <div class="compare-panel euc-panel">
+      <div class="compare-title"><div class="dot-euc"></div><span style="color:var(--euc)">Euclidean flat — TrajectoryDiffuser</span></div>
+      ${panelRows(eucM, eucDM, "euc")}
+    </div>`;
+}
+
+// ── Ablation Table ─────────────────────────────────────────────────────────
+const KIN_CONDITIONS = [
+  { id: "G0_none",         label: "G0 — No guidance",           desc: "w=0" },
+  { id: "G1M1_pid_logmap", label: "G1-M1 — PID + Log map",     desc: "--error_mode manifold --rotation_method log_map_push_forward" },
+  { id: "G1M2_pid_energy", label: "G1-M2 — PID + Energy grad", desc: "--rotation_method scalar_energy_autodiff" },
+  { id: "G2_lora",         label: "G2 — LoRA only",            desc: "--correction_method lora" },
+  { id: "G3_proj",         label: "G3 — Prior projection",     desc: "--z_proj_steps 3" },
+  { id: "G4_lora_pid",     label: "G4 — LoRA + PID M1",        desc: "combined" },
+  { id: "G5_proj_pid",     label: "G5 — Proj + PID M1 (full)", desc: "combined" },
+];
+const EUC_CONDITIONS = [
+  { id: "G0_none",     label: "G0 — No guidance",   desc: "w=0" },
+  { id: "G1_pid_flat", label: "G1 — PID flat",      desc: "--error_mode euclidean" },
+  { id: "G2_lora",     label: "G2 — LoRA only",     desc: "--correction_method lora" },
+  { id: "G3_proj",     label: "G3 — Prior proj",    desc: "--z_proj_steps 3" },
+  { id: "G4_lora_pid", label: "G4 — LoRA + PID",    desc: "combined" },
+  { id: "G5_proj_pid", label: "G5 — Proj + PID (full)", desc: "combined" },
+];
+
+function renderAblation() {
+  const table = document.getElementById("ablation-table");
+  const ab = PIPELINE_STATE.ablation_results || { kin: {}, euc: {} };
+  const kinAb = ab.kin || {};
+  const eucAb = ab.euc || {};
+
+  let html = `<thead><tr>
+    <th>조건</th>
+    <th>설명</th>
+    <th style="min-width:140px">Kin — Perturbed SR</th>
+    <th style="min-width:140px">Euc — Perturbed SR</th>
+  </tr></thead><tbody>`;
+
+  const allConds = new Set([
+    ...KIN_CONDITIONS.map(c => c.id),
+    ...EUC_CONDITIONS.map(c => c.id),
+  ]);
+
+  const condMeta = {};
+  [...KIN_CONDITIONS, ...EUC_CONDITIONS].forEach(c => { condMeta[c.id] = c; });
+
+  Array.from(allConds).forEach(condId => {
+    const meta = condMeta[condId] || { label: condId, desc: "" };
+    const kinR = kinAb[condId];
+    const eucR = eucAb[condId];
+
+    function resultCell(r, cls) {
+      if (!r) return `<td class="pending-cell">—</td>`;
+      const v = r.perturbed_success;
+      if (typeof v !== "number") return `<td class="pending-cell">—</td>`;
+      const pctW = Math.min(v * 100, 100);
+      return `<td class="progress-bar-cell">
+        <div class="result-bar-wrap">
+          <div class="result-bar-track"><div class="result-bar-fill ${cls}" style="width:${pctW}%"></div></div>
+          <div class="result-num">${pct(v)}</div>
+        </div>
+      </td>`;
+    }
+
+    html += `<tr>
+      <td><span class="cond-label">${meta.label}</span></td>
+      <td style="font-family:var(--font-mono);font-size:10px;color:var(--muted)">${meta.desc}</td>
+      ${resultCell(kinR, "kin")}
+      ${resultCell(eucR, "euc")}
+    </tr>`;
+  });
+
+  html += "</tbody>";
+  table.innerHTML = html;
+}
+
+// ── localStorage cache ─────────────────────────────────────────────────────
+function loadCached() {
+  try {
+    const raw = localStorage.getItem("wolf_shadow_pen_state");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.updated_at > PIPELINE_STATE.updated_at) {
+        Object.assign(PIPELINE_STATE, parsed);
+      }
+    }
+  } catch(_) {}
+}
+function saveCache() {
+  try { localStorage.setItem("wolf_shadow_pen_state", JSON.stringify(PIPELINE_STATE)); } catch(_) {}
+}
+
+// ── Render all ─────────────────────────────────────────────────────────────
+function renderAll() {
+  loadCached();
+  const ts = PIPELINE_STATE.updated_at;
+  document.getElementById("meta-time").textContent = ts ? ts.replace("T"," ").substring(0,16) : "—";
+  document.getElementById("last-updated-label").textContent =
+    "마지막 업데이트: " + (ts ? ts.replace("T"," ").substring(0,16) : "—");
+  renderTimeline();
+  renderPhaseCards();
+  renderCompare();
+  renderAblation();
+  saveCache();
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────
+document.addEventListener("DOMContentLoaded", renderAll);
+</script>

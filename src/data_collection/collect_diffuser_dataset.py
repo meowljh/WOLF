@@ -23,7 +23,22 @@ import numpy as np
 
 from src.data_collection.writer import EpisodeMetaWriter, TrajectoryWriter
 from src.envs.task_specs import TASK_SPECS, TaskSpec, get_task_spec
-from src.expert_policy.sac.agent import SACAgent
+
+
+def _load_expert(checkpoint: str, algo: str = "sac"):
+    """Load expert policy agent by algorithm name."""
+    algo = algo.lower()
+    if algo == "sac":
+        from src.expert_policy.sac.agent import SACAgent
+        return SACAgent.load(checkpoint)
+    elif algo == "ddpg":
+        from src.expert_policy.ddpg.agent import DDPGAgent
+        return DDPGAgent.load(checkpoint)
+    elif algo == "tqc":
+        from src.expert_policy.tqc.agent import TQCAgent
+        return TQCAgent.load(checkpoint)
+    else:
+        raise ValueError(f"Unknown algo for loading: {algo!r}. Choose sac/ddpg/tqc.")
 
 
 def _z_dim(spec: TaskSpec) -> int:
@@ -44,11 +59,23 @@ def collect(
     n_episodes: int,
     deterministic: bool = False,
     episode_id_offset: int = 0,
+    use_relative_goal: bool = False,
+    algo: str = "sac",
 ) -> None:
     import gymnasium as gym
     import gymnasium_robotics  # noqa: F401  registers Fetch/Shadow/Adroit envs
     env = gym.make(spec.env_id)
-    z_dim = _z_dim(spec)
+
+    # Choose obs_to_z function: relative (desired-achieved) or absolute
+    if use_relative_goal and spec.obs_to_z_relative is not None:
+        obs_to_z_fn = spec.obs_to_z_relative
+        print(f"[{spec.key}] using relative goal conditioning (desired_goal - achieved_goal)")
+    else:
+        obs_to_z_fn = spec.obs_to_z
+        if use_relative_goal:
+            print(f"[{spec.key}] --relative_goal requested but task has no obs_to_z_relative; using absolute")
+
+    z_dim = obs_to_z_fn(env.reset()[0]).shape[0]
 
     spec.paths.makedirs()
     append_mode = episode_id_offset > 0
@@ -58,9 +85,10 @@ def collect(
         q_ambient_dim=spec.q_ambient_dim,
         action_dim=spec.action_dim,
         append=append_mode,
+        use_relative_goal=use_relative_goal and spec.obs_to_z_relative is not None,
     )
     meta = EpisodeMetaWriter(meta_csv, q_ambient_dim=spec.q_ambient_dim, append=append_mode)
-    model = SACAgent.load(expert_checkpoint)
+    model = _load_expert(expert_checkpoint, algo)
 
     n_success = 0
     try:
@@ -76,7 +104,7 @@ def collect(
                 init_qpos = init_qvel = None
 
             q_buf = [init_q]
-            z_buf = [spec.obs_to_z(obs)]
+            z_buf = [obs_to_z_fn(obs)]
             a_buf = []
             r_buf = []
             done = truncated = success = False
@@ -84,7 +112,7 @@ def collect(
                 action, _ = model.predict(spec.flatten_obs(obs), deterministic=deterministic)
                 obs, reward, done, truncated, info = env.step(action)
                 q_buf.append(spec.obs_to_q(obs))
-                z_buf.append(spec.obs_to_z(obs))
+                z_buf.append(obs_to_z_fn(obs))
                 a_buf.append(np.asarray(action, dtype=np.float32))
                 r_buf.append(float(reward))
                 if info.get("is_success", False):
@@ -144,8 +172,16 @@ if __name__ == "__main__":
                         help="Use deterministic policy (default: stochastic for multi-modal coverage)")
     parser.add_argument("--episode_id_offset", type=int, default=0,
                         help="Add this offset to episode IDs (use when appending to an existing dataset)")
+    parser.add_argument("--relative_goal", action="store_true", default=False,
+                        help="Store goal as (desired_goal - achieved_goal) in z instead of absolute desired_goal. "
+                             "Correlated obs/goal noise cancels in delta representation. "
+                             "GoalEnv tasks only; ignored for locomotion/Adroit.")
     parser.add_argument("--artifact_root", default=None,
                         help="Override artifact root directory")
+    parser.add_argument(
+        "--algo", choices=["sac", "ddpg", "tqc"], default="sac",
+        help="Expert policy algorithm used to produce the checkpoint (default: sac)"
+    )
     args = parser.parse_args()
 
     spec = get_task_spec(args.task, **({} if args.artifact_root is None
@@ -154,4 +190,6 @@ if __name__ == "__main__":
     meta_csv = output.replace(".h5", "_meta.csv")
     collect(spec, args.expert_checkpoint, output, meta_csv, args.episodes,
             deterministic=args.deterministic,
-            episode_id_offset=args.episode_id_offset)
+            episode_id_offset=args.episode_id_offset,
+            use_relative_goal=args.relative_goal,
+            algo=args.algo)

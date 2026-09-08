@@ -50,6 +50,7 @@ from torch.utils.data import DataLoader, Dataset, RandomSampler, random_split
 
 from src.diffuser.modules.noise_schedule import NoiseSchedule
 from src.diffuser.modules.trajectory_diffusion import ACTION_DIM, Q_DIM, TrajectoryDiffuser
+from src.diffuser.modules.joint_token_diffuser import JointTokenDiffuser, make_joint_token_diffuser
 from src.diffuser.training.ddpm_loss import ddpm_loss
 from src.diffuser.training.flow_matching_loss import fm_loss
 from src.diffuser.training.igso3_loss import igso3_loss
@@ -91,6 +92,7 @@ def _run_eval(
     z_input_normalizer_std: np.ndarray | None = None,
     prediction_type: str = "x0",
     use_delta_q: bool = False,
+    use_relative_goal: bool = False,
 ) -> tuple[float, float, float, float, list]:
     """Unguided rollout in the clean env.
 
@@ -141,9 +143,15 @@ def _run_eval(
         if z_input_normalizer_std is not None else None
     )
 
+    _obs_to_z_fn = (
+        spec.obs_to_z_relative
+        if use_relative_goal and spec.obs_to_z_relative is not None
+        else spec.obs_to_z
+    )
+
     def _make_z(obs_dict) -> torch.Tensor:
         z_raw = torch.as_tensor(
-            spec.obs_to_z(obs_dict), dtype=torch.float32, device=device
+            _obs_to_z_fn(obs_dict), dtype=torch.float32, device=device
         ).unsqueeze(0)
         if z_mean_t is not None:
             return (z_raw - z_mean_t) / z_std_t
@@ -399,7 +407,7 @@ def _make_loss_fn(
 
 
 def _save_checkpoint(
-    model: TrajectoryDiffuser,
+    model,
     cfg: dict,
     epoch: int,
     args: argparse.Namespace,
@@ -414,12 +422,19 @@ def _save_checkpoint(
     z_input_normalizer_std: np.ndarray | None = None,
     prediction_type: str = "x0",
     use_delta_q: bool = False,
+    use_cross_attn: bool = False,
+    use_relative_goal: bool = False,
+    model_type: str = "trajectory",
 ) -> None:
     torch.save(
         {
             "variant": args.variant,
+            "model_type": model_type,
+            "task": getattr(args, "task", ""),
             "prediction_type": prediction_type,
             "use_delta_q": use_delta_q,
+            "use_cross_attn": use_cross_attn,
+            "use_relative_goal": use_relative_goal,
             "state_dict": model.state_dict(),
             "epoch": epoch,
             "horizon": cfg["horizon"],
@@ -476,10 +491,26 @@ def train_diffuser(args: argparse.Namespace) -> str:
     manifold_cfg = get_manifold_config(args.task)
 
     use_delta_q: bool = getattr(args, "delta_q", False)
+    use_cross_attn: bool = getattr(args, "use_cross_attn", False)
+    # Read use_relative_goal from HDF5 attrs (set during data collection).
+    # CLI flag --relative_goal overrides the stored value.
+    with h5py.File(args.dataset, "r") as _f:
+        _stored_rg = bool(_f.attrs.get("use_relative_goal", False))
+    use_relative_goal: bool = getattr(args, "relative_goal", False) or _stored_rg
 
-    # Output directory — use TaskSpec.paths so family prefix is respected
+    model_type: str = getattr(args, "model_type", "trajectory")
+
+    # Output directory — append suffixes for arch variants
+    arch_suffix = ""
+    if use_cross_attn:
+        arch_suffix += "_cross"
+    if model_type == "joint_token":
+        arch_suffix += "_jt"
+    if use_relative_goal:
+        print(f"[train_diffuser] relative goal conditioning enabled (desired_goal - achieved_goal)")
+
     output_dir = args.output_dir or os.path.join(
-        spec.paths.diffuser_dir, args.variant
+        spec.paths.diffuser_dir, args.variant + arch_suffix
     )
     os.makedirs(output_dir, exist_ok=True)
 
@@ -558,26 +589,40 @@ def train_diffuser(args: argparse.Namespace) -> str:
     loss_fn = _make_loss_fn(args.variant, schedule, manifold_cfg, num_diffusion_timesteps, prediction_type)
 
     # ── Model ─────────────────────────────────────────────────────────────────
-    model = TrajectoryDiffuser(
-        horizon=horizon,
-        obs_dim=obs_dim,
-        q_ambient_dim=q_ambient_dim,
-        action_dim=action_dim,
-        hidden_dim=cfg.get("hidden_dim", 256),
-        depth=cfg.get("depth", 4),
-        num_heads=cfg.get("num_heads", 4),
-        n_obs_tokens=cfg.get("n_obs_tokens", 1),
-        condition_on_success=cfg.get("condition_on_success", False),
-    ).to(device)
+    if model_type == "joint_token":
+        model = make_joint_token_diffuser(
+            task_key=args.task,
+            horizon=horizon,
+            obs_dim=obs_dim,
+            action_dim=action_dim,
+            hidden_dim=cfg.get("hidden_dim", 256),
+            depth=cfg.get("depth", 4),
+            num_heads=cfg.get("num_heads", 4),
+            n_obs_tokens=cfg.get("n_obs_tokens", 4),
+        ).to(device)
+    else:
+        model = TrajectoryDiffuser(
+            horizon=horizon,
+            obs_dim=obs_dim,
+            q_ambient_dim=q_ambient_dim,
+            action_dim=action_dim,
+            hidden_dim=cfg.get("hidden_dim", 256),
+            depth=cfg.get("depth", 4),
+            num_heads=cfg.get("num_heads", 4),
+            n_obs_tokens=cfg.get("n_obs_tokens", 1),
+            use_cross_attn=use_cross_attn,
+            condition_on_success=cfg.get("condition_on_success", False),
+        ).to(device)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
     print(
-        f"[{args.variant}] task={args.task}  "
+        f"[{args.variant}{arch_suffix}] task={args.task}  "
         f"dataset={len(full_dataset):,} windows  "
         f"train/epoch={effective_windows:,}  "
         f"model={sum(p.numel() for p in model.parameters()):,} params  "
-        f"device={device}  prediction_type={prediction_type}"
+        f"device={device}  prediction_type={prediction_type}  "
+        f"cross_attn={use_cross_attn}"
     )
 
     # ── CSV logs ──────────────────────────────────────────────────────────────
@@ -638,6 +683,9 @@ def train_diffuser(args: argparse.Namespace) -> str:
                 z_input_normalizer_std=z_input_normalizer_std,
                 prediction_type=prediction_type,
                 use_delta_q=use_delta_q,
+                use_cross_attn=use_cross_attn,
+                use_relative_goal=use_relative_goal,
+                model_type=model_type,
             )
 
         # --- periodic checkpoint ---
@@ -651,6 +699,10 @@ def train_diffuser(args: argparse.Namespace) -> str:
                 z_input_normalizer_mean=z_input_normalizer_mean,
                 z_input_normalizer_std=z_input_normalizer_std,
                 prediction_type=prediction_type,
+                use_delta_q=use_delta_q,
+                use_cross_attn=use_cross_attn,
+                use_relative_goal=use_relative_goal,
+                model_type=model_type,
             )
 
         # --- in-training eval ---
@@ -668,6 +720,7 @@ def train_diffuser(args: argparse.Namespace) -> str:
                 z_input_normalizer_std=z_input_normalizer_std,
                 prediction_type=prediction_type,
                 use_delta_q=use_delta_q,
+                use_relative_goal=use_relative_goal,
             )
             with open(eval_log_path, "a", newline="") as f:
                 csv.writer(f).writerow([
@@ -700,6 +753,10 @@ def train_diffuser(args: argparse.Namespace) -> str:
         z_input_normalizer_mean=z_input_normalizer_mean,
         z_input_normalizer_std=z_input_normalizer_std,
         prediction_type=prediction_type,
+        use_delta_q=use_delta_q,
+        use_cross_attn=use_cross_attn,
+        use_relative_goal=use_relative_goal,
+        model_type=model_type,
     )
     print(
         f"[{args.variant}] Done.  final→{final_path}  "
@@ -738,17 +795,32 @@ def load_diffuser(
         both:              (model, schedule, variant, normalizer_mean, normalizer_std)
     """
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=True)
-    model = TrajectoryDiffuser(
-        horizon=ckpt["horizon"],
-        obs_dim=ckpt["obs_dim"],
-        q_ambient_dim=ckpt.get("q_ambient_dim", Q_DIM),
-        action_dim=ckpt.get("action_dim", ACTION_DIM),
-        hidden_dim=ckpt["hidden_dim"],
-        depth=ckpt["depth"],
-        num_heads=ckpt["num_heads"],
-        n_obs_tokens=ckpt.get("n_obs_tokens", 1),
-        condition_on_success=ckpt["condition_on_success"],
-    )
+    _model_type = ckpt.get("model_type", "trajectory")
+    if _model_type == "joint_token":
+        task_key = ckpt.get("task", "")
+        model = make_joint_token_diffuser(
+            task_key=task_key,
+            horizon=ckpt["horizon"],
+            obs_dim=ckpt["obs_dim"],
+            action_dim=ckpt.get("action_dim", ACTION_DIM),
+            hidden_dim=ckpt["hidden_dim"],
+            depth=ckpt["depth"],
+            num_heads=ckpt["num_heads"],
+            n_obs_tokens=ckpt.get("n_obs_tokens", 4),
+        )
+    else:
+        model = TrajectoryDiffuser(
+            horizon=ckpt["horizon"],
+            obs_dim=ckpt["obs_dim"],
+            q_ambient_dim=ckpt.get("q_ambient_dim", Q_DIM),
+            action_dim=ckpt.get("action_dim", ACTION_DIM),
+            hidden_dim=ckpt["hidden_dim"],
+            depth=ckpt["depth"],
+            num_heads=ckpt["num_heads"],
+            n_obs_tokens=ckpt.get("n_obs_tokens", 1),
+            use_cross_attn=ckpt.get("use_cross_attn", False),
+            condition_on_success=ckpt.get("condition_on_success", False),
+        )
     model.load_state_dict(ckpt["state_dict"], strict=False)
     model.to(device).eval()
     schedule = NoiseSchedule(
@@ -767,6 +839,7 @@ def load_diffuser(
     z_input_norm_mean = np.array(_zm, dtype=np.float32) if _zm is not None else None
     z_input_norm_std  = np.array(_zs, dtype=np.float32) if _zs is not None else None
     prediction_type = ckpt.get("prediction_type", "eps")  # old ckpts default to eps
+    use_relative_goal = bool(ckpt.get("use_relative_goal", False))
     if return_variant and return_normalizer:
         return model, schedule, ckpt.get("variant", "ddpm"), norm_mean, norm_std, so3_norms, z_input_norm_mean, z_input_norm_std, prediction_type
     if return_variant:
@@ -847,6 +920,24 @@ if __name__ == "__main__":
         help="Train with Δq (joint motion) representation instead of absolute q. "
              "Each window's q-slice becomes q[t+1]-q[t], computed on-the-fly from "
              "the stored absolute q. Recommended for locomotion tasks.",
+    )
+    parser.add_argument(
+        "--relative_goal", action="store_true", default=False,
+        help="Override: treat goal as (desired_goal - achieved_goal) in z. "
+             "Normally auto-detected from HDF5 attrs written at collection time.",
+    )
+    parser.add_argument(
+        "--use_cross_attn", action="store_true", default=False,
+        help="Use cross-attention for goal conditioning instead of token prepend. "
+             "Goal tokens become K/V; trajectory tokens become Q. "
+             "Output dir gets a '_cross' suffix (e.g. ddpm_cross, flow_matching_cross).",
+    )
+    parser.add_argument(
+        "--model_type", default="trajectory", choices=["trajectory", "joint_token"],
+        help="Model architecture: 'trajectory' (default, flat H tokens) or "
+             "'joint_token' (per-joint SO(3) tokens, SMPL-like representation). "
+             "joint_token requires a KinematicsConfig registered for the task. "
+             "Output dir gets a '_jt' suffix when joint_token is used.",
     )
     args = parser.parse_args()
     if args.eval_ddpm_steps == 0:

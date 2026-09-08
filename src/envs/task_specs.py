@@ -32,6 +32,7 @@ from typing import Callable, Dict
 import numpy as np
 
 from src.correction.manifold import EuclideanComponent, SO3Component, StateManifold
+from src.kinematics import build_smpl_q, get_kinematics_config
 
 # ---------------------------------------------------------------------------
 # Storage paths
@@ -107,6 +108,7 @@ class TaskSpec:
     action_dim: int
     obs_to_q: Callable[[dict], np.ndarray]      # obs dict -> q (ambient)
     obs_to_z: Callable[[dict], np.ndarray]      # obs dict -> z (adaLN conditioning)
+    obs_to_z_relative: Callable[[dict], np.ndarray] | None = None  # goal as (desired - achieved); None for non-GoalEnv
     task_family: str = ""                       # e.g. "Fetch", "MuJoCo", "RoboSuite"
     artifact_root: str = _DEFAULT_ARTIFACT_ROOT
     is_goal_env: bool = True                    # GoalEnv: obs has desired_goal/achieved_goal
@@ -135,12 +137,13 @@ class TaskSpec:
     def flatten_obs(self, obs) -> np.ndarray:
         """Flatten env observation to a 1-D float32 array for the SAC policy.
 
-        GoalEnv:     concat([obs['observation'], obs['desired_goal']])
+        GoalEnv:     concat([obs['observation'], flatten(obs['desired_goal'])])
         Non-GoalEnv: obs['observation']  (or obs directly if flat array)
         """
         if self.is_goal_env:
             return np.concatenate(
-                [obs["observation"], obs["desired_goal"]]
+                [np.asarray(obs["observation"]).ravel(),
+                 _flatten_goal(obs["desired_goal"])]
             ).astype(np.float32)
         if isinstance(obs, dict):
             return obs["observation"].astype(np.float32)
@@ -176,6 +179,11 @@ def _fetch_obs_to_z(obs: dict) -> np.ndarray:
     return np.concatenate([obs["observation"], obs["desired_goal"]]).astype(np.float32)
 
 
+def _fetch_obs_to_z_relative(obs: dict) -> np.ndarray:
+    goal_delta = obs["desired_goal"] - obs["achieved_goal"]
+    return np.concatenate([obs["observation"], goal_delta]).astype(np.float32)
+
+
 def _make_fetch(key: str, env_id: str, has_object: bool) -> TaskSpec:
     if has_object:
         # grip_pos(3) + object_pos(3) + gripper_state(2) = 8-dim, all Euclidean
@@ -190,6 +198,7 @@ def _make_fetch(key: str, env_id: str, has_object: bool) -> TaskSpec:
         action_dim=4,   # dx, dy, dz, gripper_ctrl
         obs_to_q=_fetch_obs_to_q(has_object),
         obs_to_z=_fetch_obs_to_z,
+        obs_to_z_relative=_fetch_obs_to_z_relative,
         task_family="Fetch",
     )
 
@@ -199,21 +208,22 @@ def _make_fetch(key: str, env_id: str, has_object: bool) -> TaskSpec:
 # ---------------------------------------------------------------------------
 
 def _shadow_manipulate_obs_to_q(obs: dict) -> np.ndarray:
-    """q = (joint_positions ∈ ℝ²⁴, object_pos ∈ ℝ³, object_quat ∈ SO(3)).
+    """SMPL-like q (45-dim): anatomical SO(3) joint tokens + object pose.
 
-    Observation layout (61-dim, ManipulateBlock/Egg/Pen):
-      [0:24]  hand joint angular positions
-      [24:48] hand joint angular velocities  (not tracked in q)
-      [48:54] object linear/angular velocities (not tracked in q)
-      [54:57] object position
-      [57:61] object quaternion (w, x, y, z)
+    7 SO(3) hand joints (quaternion) + 10 scalar DOFs + obj_pos(3) + obj_quat(4).
+    See src/kinematics/task_configs/shadow_hand.py for full layout.
     """
-    o = obs["observation"]
-    return np.concatenate([o[0:24], o[54:57], o[57:61]]).astype(np.float32)
+    _cfg = get_kinematics_config("shadow_manipulate_block")
+    return build_smpl_q(obs, _cfg)
 
 
 def _shadow_manipulate_obs_to_z(obs: dict) -> np.ndarray:
     return np.concatenate([obs["observation"], obs["desired_goal"]]).astype(np.float32)
+
+
+def _shadow_manipulate_obs_to_z_relative(obs: dict) -> np.ndarray:
+    goal_delta = obs["desired_goal"] - obs["achieved_goal"]
+    return np.concatenate([obs["observation"], goal_delta]).astype(np.float32)
 
 
 def _shadow_reach_obs_to_q(obs: dict) -> np.ndarray:
@@ -230,34 +240,118 @@ def _shadow_reach_obs_to_q(obs: dict) -> np.ndarray:
 
 
 def _make_shadow_manipulate(key: str, env_id: str) -> TaskSpec:
+    # 45-dim SMPL q: 7 SO(3) quats + 10 scalars + obj_pos(3) + obj_quat(4)
+    # Layout (matches src/kinematics/task_configs/shadow_hand.py):
+    #   [0:4]   wrist SO(3)   [4:8]  ff_mcp SO(3)  [8]  ff_pip  [9]  ff_dip
+    #   [10:14] mf_mcp SO(3)  [14] mf_pip [15] mf_dip
+    #   [16:20] rf_mcp SO(3)  [20] rf_pip [21] rf_dip  [22] lf_cmc
+    #   [23:27] lf_mcp SO(3)  [27] lf_pip [28] lf_dip
+    #   [29:33] th_cmc SO(3)  [33:37] th_mcp SO(3)  [37] th_ip
+    #   [38:41] obj_pos  [41:45] obj_rot SO(3)
     manifold = StateManifold(
         [
-            EuclideanComponent(slice(0, 24)),   # joint positions ℝ²⁴
-            EuclideanComponent(slice(24, 27)),  # object position ℝ³
-            SO3Component(slice(27, 31), convention="wxyz"),  # object quaternion SO(3)
+            SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+            SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+            EuclideanComponent(slice(8,  10)),                # ff_pip, ff_dip
+            SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+            EuclideanComponent(slice(14, 16)),                # mf_pip, mf_dip
+            SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+            EuclideanComponent(slice(20, 23)),                # rf_pip, rf_dip, lf_cmc
+            SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+            EuclideanComponent(slice(27, 29)),                # lf_pip, lf_dip
+            SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+            SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+            EuclideanComponent(slice(37, 41)),                # th_ip + obj_pos
+            SO3Component(slice(41, 45), convention="wxyz"),  # obj_rot
         ]
     )
     return TaskSpec(
         key=key,
         env_id=env_id,
         manifold=manifold,
-        action_dim=20,   # 20 actuated tendons; verify against ShadowHand action space
+        action_dim=20,
         obs_to_q=_shadow_manipulate_obs_to_q,
         obs_to_z=_shadow_manipulate_obs_to_z,
+        obs_to_z_relative=_shadow_manipulate_obs_to_z_relative,
+        task_family="Shadow",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shadow Hand Pen — Kinematic / Euclidean comparison variants
+# ---------------------------------------------------------------------------
+
+_SHADOW_PEN_ENV_ID = "HandManipulatePenRotateDense-v1"
+
+# Euclidean (31-dim) obs_to_q: raw joints(24) + obj_pos(3) + obj_quat_wxyz(4)
+def _shadow_pen_euc_obs_to_q(obs: dict) -> np.ndarray:
+    o = obs["observation"]
+    return np.concatenate([o[0:24], o[54:57], o[57:61]]).astype(np.float32)
+
+
+def make_shadow_pen_spec(obs_variant: str) -> TaskSpec:
+    """Factory for shadow_manipulate_pen comparison variants.
+
+    obs_variant="kinematic" → 45-dim SMPL (7 SO(3) hand + obj_rot)
+    obs_variant="euclidean"  → 31-dim flat scalar (joints + obj_pos + obj_quat)
+
+    Both share env_id, obs_to_z, and the same expert checkpoint directory
+    (artifacts/Shadow/shadow_manipulate_pen/expert/).  Datasets and diffusers
+    are stored in separate sub-trees under shadow_manipulate_pen_{kin,euc}/.
+    """
+    if obs_variant == "kinematic":
+        key = "shadow_manipulate_pen_kin"
+        manifold = StateManifold([
+            SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+            SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+            EuclideanComponent(slice(8,  10)),                # ff_pip, ff_dip
+            SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+            EuclideanComponent(slice(14, 16)),                # mf_pip, mf_dip
+            SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+            EuclideanComponent(slice(20, 23)),                # rf_pip, rf_dip, lf_cmc
+            SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+            EuclideanComponent(slice(27, 29)),                # lf_pip, lf_dip
+            SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+            SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+            EuclideanComponent(slice(37, 41)),                # th_ip + obj_pos
+            SO3Component(slice(41, 45), convention="wxyz"),  # obj_rot
+        ])
+        obs_to_q = _shadow_manipulate_obs_to_q
+    elif obs_variant == "euclidean":
+        key = "shadow_manipulate_pen_euc"
+        manifold = StateManifold.euclidean(31)
+        obs_to_q = _shadow_pen_euc_obs_to_q
+    else:
+        raise ValueError(f"obs_variant must be 'kinematic' or 'euclidean', got {obs_variant!r}")
+
+    return TaskSpec(
+        key=key,
+        env_id=_SHADOW_PEN_ENV_ID,
+        manifold=manifold,
+        action_dim=20,
+        obs_to_q=obs_to_q,
+        obs_to_z=_shadow_manipulate_obs_to_z,
+        obs_to_z_relative=_shadow_manipulate_obs_to_z_relative,
         task_family="Shadow",
     )
 
 
 def _make_shadow_reach(key: str, env_id: str) -> TaskSpec:
+    def _obs_to_z(obs: dict) -> np.ndarray:
+        return np.concatenate([obs["observation"], obs["desired_goal"]]).astype(np.float32)
+
+    def _obs_to_z_relative(obs: dict) -> np.ndarray:
+        goal_delta = obs["desired_goal"] - obs["achieved_goal"]
+        return np.concatenate([obs["observation"], goal_delta]).astype(np.float32)
+
     return TaskSpec(
         key=key,
         env_id=env_id,
         manifold=StateManifold.euclidean(15),   # 5 fingertip positions × ℝ³, all Euclidean
         action_dim=20,
         obs_to_q=_shadow_reach_obs_to_q,
-        obs_to_z=lambda obs: np.concatenate(
-            [obs["observation"], obs["desired_goal"]]
-        ).astype(np.float32),
+        obs_to_z=_obs_to_z,
+        obs_to_z_relative=_obs_to_z_relative,
         task_family="Shadow",
     )
 
@@ -267,19 +361,13 @@ def _make_shadow_reach(key: str, env_id: str) -> TaskSpec:
 # ---------------------------------------------------------------------------
 
 def _adroit_pen_obs_to_q(obs: dict) -> np.ndarray:
-    """q = (joint_positions ∈ ℝ²⁴, pen_pos ∈ ℝ³, pen_rel_rot ∈ ℝ³).
+    """SMPL-like q (44-dim): anatomical hand SO(3) tokens + pen pose.
 
-    Observation layout (45-dim):
-      [0:24]  hand joint angular positions
-      [24:27] pen position
-      [27:33] pen linear/angular velocities (not tracked)
-      [33:36] relative rotation of pen w.r.t. target (axis components, ℝ³)
-              — already a tangent-space-like encoding; treated as Euclidean
-      [36:38] ...
-      [39:45] error terms (not tracked)
+    Layout: hand(38) + pen_pos(3) + pen_rel_rot(3, ℝ³ Euclidean).
+    See src/kinematics/task_configs/adroit.py for full spec.
     """
-    o = obs["observation"]
-    return np.concatenate([o[0:24], o[24:27], o[33:36]]).astype(np.float32)
+    _cfg = get_kinematics_config("adroit_pen")
+    return build_smpl_q(obs, _cfg)
 
 
 def _adroit_obs_to_z(obs: dict) -> np.ndarray:
@@ -287,10 +375,26 @@ def _adroit_obs_to_z(obs: dict) -> np.ndarray:
 
 
 def _make_adroit_pen() -> TaskSpec:
+    # 44-dim SMPL q: 7 SO(3) hand quats + 10 scalars + pen_pos(3) + pen_rel_rot(3)
+    # Same hand SO(3) layout as Shadow Hand: [0:38] hand, [38:44] pen pose
+    manifold = StateManifold([
+        SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+        SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+        EuclideanComponent(slice(8,  10)),               # ff_pip, ff_dip
+        SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+        EuclideanComponent(slice(14, 16)),               # mf_pip, mf_dip
+        SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+        EuclideanComponent(slice(20, 23)),               # rf_pip, rf_dip, lf_cmc
+        SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+        EuclideanComponent(slice(27, 29)),               # lf_pip, lf_dip
+        SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+        SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+        EuclideanComponent(slice(37, 44)),               # th_ip + pen_pos(3) + pen_rel_rot(3)
+    ])
     return TaskSpec(
         key="adroit_pen",
         env_id="AdroitHandPen-v1",
-        manifold=StateManifold.euclidean(30),   # 24 joints + 3 pos + 3 rel_rot, all Euclidean
+        manifold=manifold,
         action_dim=24,
         obs_to_q=_adroit_pen_obs_to_q,
         obs_to_z=_adroit_obs_to_z,
@@ -300,83 +404,55 @@ def _make_adroit_pen() -> TaskSpec:
 
 
 def _adroit_door_obs_to_q(obs: dict) -> np.ndarray:
-    """AdroitDoor: q = 27 joint dims + door latch + door hinge.
+    """SMPL-like q (43-dim): anatomical hand SO(3) tokens + arm + door state.
 
-    Observation layout (39-dim, Farama docs):
-      [0:3]   arm joints (ARRx, ARRy, ARRz)
-      [3:5]   wrist joints (WRJ1, WRJ0)
-      [5:9]   forefinger (FFJ4, FFJ3, FFJ2, FFJ1)
-      [9:13]  middle finger (MFJ4, MFJ3, MFJ2, MFJ1)
-      [13:17] ring finger (RFJ4, RFJ3, RFJ2, RFJ1)
-      [17:22] little finger (LFJ5, LFJ4, LFJ3, LFJ2, LFJ1)
-      [22:27] thumb (THJ5, THJ4, THJ3, THJ2, THJ1)
-      [27]    door latch angular position
-      [28]    door hinge angular position  ← task variable; must track
-      [29:32] palm position
-      [32:35] door handle position
-      [35:38] palm-to-handle difference
-      [38]    door open boolean
+    Layout: hand(38) + arm_rot(3) + door_state(2).
+    See src/kinematics/task_configs/adroit.py for full spec.
     """
-    o = obs["observation"]
-    return np.concatenate([o[0:27], o[27:29]]).astype(np.float32)  # 29 dims
+    _cfg = get_kinematics_config("adroit_door")
+    return build_smpl_q(obs, _cfg)
 
 
 def _adroit_hammer_obs_to_q(obs: dict) -> np.ndarray:
-    """AdroitHammer: q = 26 joint angles + hammer position + nail position.
+    """SMPL-like q (46-dim): anatomical hand SO(3) tokens + arm + object pose.
 
-    Observation layout (46-dim, Farama docs):
-      [0:2]   arm joints (vertical, horizontal)
-      [2:4]   wrist joints (horizontal, vertical)
-      [4:8]   forefinger (4)
-      [8:12]  middle finger (4)
-      [12:16] ring finger (4)
-      [16:21] little finger (5)
-      [21:26] thumb (5)
-      [26]    nail slide displacement
-      [27:33] hammer linear+angular velocities (not tracked)
-      [33:36] palm center position (not tracked)
-      [36:39] hammer CoM position
-      [39:42] hammer rotation (Euler XYZ, Euclidean)
-      [42:45] nail position  ← task target
-      [45]    force on nail (not tracked)
+    Layout: hand(38) + arm_rot(2) + hammer_pos(3) + nail_pos(3).
+    See src/kinematics/task_configs/adroit.py for full spec.
     """
-    o = obs["observation"]
-    joints      = o[0:26]    # 26 dims (arm + wrist + fingers + nail slide)
-    hammer_pos  = o[36:39]   # 3 dims
-    nail_pos    = o[42:45]   # 3 dims
-    return np.concatenate([joints, hammer_pos, nail_pos]).astype(np.float32)  # 32 dims
+    _cfg = get_kinematics_config("adroit_hammer")
+    return build_smpl_q(obs, _cfg)
 
 
 def _adroit_relocate_obs_to_q(obs: dict) -> np.ndarray:
-    """AdroitRelocate: q = 30 joint dims + ball-to-target difference.
+    """SMPL-like q (47-dim): anatomical hand SO(3) tokens + arm + goal difference.
 
-    Observation layout (39-dim, Farama docs):
-      [0:3]   arm translation (slide, x/y/z)
-      [3:6]   arm rotation (ARRx, ARRy, ARRz)
-      [6:8]   wrist joints (WRJ1, WRJ0)
-      [8:12]  forefinger (4)
-      [12:16] middle finger (4)
-      [16:20] ring finger (4)
-      [20:25] little finger (5)
-      [25:30] thumb (5)
-      [30:33] palm-to-ball positional difference (not tracked)
-      [33:36] palm-to-target positional difference (not tracked)
-      [36:39] ball-to-target positional difference  ← task error signal
-    Note: absolute ball/target positions are not in the observation; only
-    relative differences are available. ball-to-target is included so e(t)
-    captures task progress directly.
+    Layout: hand(38) + arm_joints(6) + ball_to_target(3).
+    See src/kinematics/task_configs/adroit.py for full spec.
     """
-    o = obs["observation"]
-    joints           = o[0:30]   # 30 dims (arm 6 + wrist 2 + fingers 22)
-    ball_to_target   = o[36:39]  # 3 dims
-    return np.concatenate([joints, ball_to_target]).astype(np.float32)  # 33 dims
+    _cfg = get_kinematics_config("adroit_relocate")
+    return build_smpl_q(obs, _cfg)
 
 
 def _make_adroit_door() -> TaskSpec:
+    # 43-dim SMPL q: 7 SO(3) hand quats + 10 scalars + arm_rot(3) + door_state(2)
+    manifold = StateManifold([
+        SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+        SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+        EuclideanComponent(slice(8,  10)),               # ff_pip, ff_dip
+        SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+        EuclideanComponent(slice(14, 16)),               # mf_pip, mf_dip
+        SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+        EuclideanComponent(slice(20, 23)),               # rf_pip, rf_dip, lf_cmc
+        SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+        EuclideanComponent(slice(27, 29)),               # lf_pip, lf_dip
+        SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+        SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+        EuclideanComponent(slice(37, 43)),               # th_ip + arm_rot(3) + door_state(2)
+    ])
     return TaskSpec(
         key="adroit_door",
         env_id="AdroitHandDoor-v1",
-        manifold=StateManifold.euclidean(29),   # 27 joints + latch(1) + hinge(1)
+        manifold=manifold,
         action_dim=28,
         obs_to_q=_adroit_door_obs_to_q,
         obs_to_z=_adroit_obs_to_z,
@@ -386,10 +462,25 @@ def _make_adroit_door() -> TaskSpec:
 
 
 def _make_adroit_hammer() -> TaskSpec:
+    # 46-dim SMPL q: 7 SO(3) hand quats + 10 scalars + arm_rot(2) + hammer_pos(3) + nail_pos(3)
+    manifold = StateManifold([
+        SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+        SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+        EuclideanComponent(slice(8,  10)),               # ff_pip, ff_dip
+        SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+        EuclideanComponent(slice(14, 16)),               # mf_pip, mf_dip
+        SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+        EuclideanComponent(slice(20, 23)),               # rf_pip, rf_dip, lf_cmc
+        SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+        EuclideanComponent(slice(27, 29)),               # lf_pip, lf_dip
+        SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+        SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+        EuclideanComponent(slice(37, 46)),               # th_ip + arm_rot(2) + hammer_pos + nail_pos
+    ])
     return TaskSpec(
         key="adroit_hammer",
         env_id="AdroitHandHammer-v1",
-        manifold=StateManifold.euclidean(32),   # joints(26) + hammer_pos(3) + nail_pos(3)
+        manifold=manifold,
         action_dim=26,
         obs_to_q=_adroit_hammer_obs_to_q,
         obs_to_z=_adroit_obs_to_z,
@@ -399,10 +490,25 @@ def _make_adroit_hammer() -> TaskSpec:
 
 
 def _make_adroit_relocate() -> TaskSpec:
+    # 47-dim SMPL q: 7 SO(3) hand quats + 10 scalars + arm_joints(6) + ball_to_target(3)
+    manifold = StateManifold([
+        SO3Component(slice(0,  4),  convention="wxyz"),  # wrist
+        SO3Component(slice(4,  8),  convention="wxyz"),  # ff_mcp
+        EuclideanComponent(slice(8,  10)),               # ff_pip, ff_dip
+        SO3Component(slice(10, 14), convention="wxyz"),  # mf_mcp
+        EuclideanComponent(slice(14, 16)),               # mf_pip, mf_dip
+        SO3Component(slice(16, 20), convention="wxyz"),  # rf_mcp
+        EuclideanComponent(slice(20, 23)),               # rf_pip, rf_dip, lf_cmc
+        SO3Component(slice(23, 27), convention="wxyz"),  # lf_mcp
+        EuclideanComponent(slice(27, 29)),               # lf_pip, lf_dip
+        SO3Component(slice(29, 33), convention="wxyz"),  # th_cmc
+        SO3Component(slice(33, 37), convention="wxyz"),  # th_mcp
+        EuclideanComponent(slice(37, 47)),               # th_ip + arm_joints(6) + ball_to_target(3)
+    ])
     return TaskSpec(
         key="adroit_relocate",
         env_id="AdroitHandRelocate-v1",
-        manifold=StateManifold.euclidean(33),   # joints(30) + ball_to_target(3)
+        manifold=manifold,
         action_dim=30,
         obs_to_q=_adroit_relocate_obs_to_q,
         obs_to_z=_adroit_obs_to_z,
@@ -416,26 +522,35 @@ def _make_adroit_relocate() -> TaskSpec:
 # ---------------------------------------------------------------------------
 
 def _franka_kitchen_obs_to_q(obs: dict) -> np.ndarray:
-    """q = (robot_joints ∈ ℝ⁹, object_states ∈ ℝ²⁶, kettle_quat ∈ SO(3)).
+    """SMPL-like q (30-dim): 9 arm/gripper joints + kitchen objects + kettle SO(3).
 
-    Observation layout (59-dim):
-      [0:9]   Franka arm joint positions
-      [9:18]  joint velocities (not tracked)
-      [18:35] object states: microwave, bottom burner, light switch, slide cabinet,
-              hinge cabinet, top burner joint angles + kettle position (placeholder)
-      [35:39] kettle quaternion (x, y, z, w) — 'xyzw' convention per Farama docs
-      [39:59] remaining object velocities / states (not tracked)
-
-    TODO: verify exact slice boundaries against
-    gymnasium_robotics/envs/franka_kitchen/franka_kitchen_env.py
+    q layout: [0:9] joints (1 token each), [9:26] kitchen_objs, [26:30] kettle_quat.
+    Same total dims as before; arm joints now individually tokenised for JointTokenDiffuser.
+    See src/kinematics/task_configs/franka_kitchen.py for full spec.
     """
-    o = obs["observation"]
-    return np.concatenate([o[0:9], o[18:35], o[35:39]]).astype(np.float32)
-    # ambient layout: [0:9] joints, [9:26] hinge states, [26:30] kettle quat
+    _cfg = get_kinematics_config("franka_kitchen")
+    return build_smpl_q(obs, _cfg)
+
+
+def _flatten_goal(goal) -> np.ndarray:
+    """Flatten a goal that may be a flat ndarray or a nested dict (FrankaKitchen).
+
+    Dict goals are concatenated in sorted-key order so the layout is deterministic
+    across env.reset() calls and Minari episode loading.
+    """
+    if isinstance(goal, dict):
+        return np.concatenate([np.asarray(goal[k]).ravel() for k in sorted(goal.keys())])
+    return np.asarray(goal).ravel()
 
 
 def _franka_obs_to_z(obs: dict) -> np.ndarray:
-    return np.concatenate([obs["observation"], obs["desired_goal"]]).astype(np.float32)
+    return np.concatenate([obs["observation"], _flatten_goal(obs["desired_goal"])]).astype(np.float32)
+
+
+def _franka_obs_to_z_relative(obs: dict) -> np.ndarray:
+    ag_flat = _flatten_goal(obs["achieved_goal"])
+    dg_flat = _flatten_goal(obs["desired_goal"])
+    return np.concatenate([obs["observation"], dg_flat - ag_flat]).astype(np.float32)
 
 
 def _make_franka_kitchen() -> TaskSpec:
@@ -455,6 +570,7 @@ def _make_franka_kitchen() -> TaskSpec:
         action_dim=9,   # Franka arm joint torques/positions
         obs_to_q=_franka_kitchen_obs_to_q,
         obs_to_z=_franka_obs_to_z,
+        obs_to_z_relative=_franka_obs_to_z_relative,
         task_family="Franka",
     )
 
@@ -632,7 +748,9 @@ def _build_registry() -> Dict[str, TaskSpec]:
         _make_shadow_manipulate("shadow_manipulate_block", "HandManipulateBlockRotateZDense-v1"),
         _make_shadow_manipulate("shadow_manipulate_egg",   "HandManipulateEggRotateDense-v1"),
         _make_shadow_manipulate("shadow_manipulate_pen",   "HandManipulatePenRotateDense-v1"),
-        _make_shadow_reach(     "shadow_reach",            "HandReach-v2"),
+        make_shadow_pen_spec("kinematic"),   # shadow_manipulate_pen_kin  (45-dim SO(3))
+        make_shadow_pen_spec("euclidean"),   # shadow_manipulate_pen_euc  (31-dim flat)
+        _make_shadow_reach(     "shadow_reach",            "HandReach-v3"),
 
         _make_adroit_pen(),
         _make_adroit_door(),

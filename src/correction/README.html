@@ -229,6 +229,16 @@ input[type=range]::-moz-range-thumb {
     학습 없이 guidance만으로 동작한다.
   </p>
 
+  <div class="note">
+    <div class="label">Goal-Conditioned Guidance란</div>
+    WOLF diffuser는 <strong>z = (obs_t, desired_goal)</strong>에 condition된다.
+    같은 현재 상태에서도 desired_goal이 다르면 서로 다른 trajectory plan을 생성한다.
+    <strong>Guidance는 이 goal-specific plan을 실제 실행 중에 추적하게 만드는 메커니즘이다.</strong>
+    센서 노이즈나 환경 비선형성으로 인해 실제 상태 q_real이 모델 예측 q̂_prev에서 벗어날 때,
+    guidance가 denoising trajectory를 수정하여 원래 목표 g에 도달하는 계획을 유지한다.
+    PID 제어가 이 보정량을 계산하고, denoising loop가 이를 집행한다.
+  </div>
+
   <!-- ─────────────────────────────────────────── -->
   <h2>1. Cascade 제어 구조</h2>
 
@@ -297,15 +307,17 @@ u*(t)  = Kp·e + Ki·Σe + Kd·Δe      ← "다음 trajectory를 이만큼 수�
   <h3>3.1 이중 계산 방지 (Double-counting Prevention)</h3>
   <p>
     Outer loop가 계산한 u*를 denoising 중에 적용할 때,
-    모델이 새 observation을 보고 <em>이미 자연스럽게 이동한 만큼</em>은 다시 더하면 안 된다.
+    모델이 <em>이미 자연스럽게 이동한 만큼</em>은 다시 더하면 안 된다.
+    denoising step τ마다 Tweedie 추정 q̂_τ가 q̂_prev에서 corr_τ만큼 자연히 움직이므로,
+    guidance는 나머지 ê_τ만 집행한다.
   </p>
 
-  <pre><code>corr_τ  =  q̂_τ  −  q̂_prev          ← 모델이 자연스럽게 이동한 양 (q̂_prev 기준)
+  <pre><code>corr_τ  =  q̂_τ  −  q̂_prev          ← Tweedie가 자연스럽게 이동한 양 (q̂_prev 기준)
 ê_τ     =  u*   −  corr_τ           ← 아직 채워지지 않은 잔여 correction</code></pre>
 
   <!-- ★ INTERACTIVE DIAGRAM ★ -->
   <div class="diagram-card">
-    <h3>수직선 시각화 — 슬라이더로 corr_τ 위치를 움직여 보세요</h3>
+    <h3>수직선 시각화 (q 한 차원) — q̂_prev = 0을 기준점으로 슬라이더를 움직여 보세요</h3>
     <canvas id="nl-canvas" height="110"></canvas>
 
     <div class="slider-row">
@@ -337,9 +349,14 @@ u*(t)  = Kp·e + Ki·Σe + Kd·Δe      ← "다음 trajectory를 이만큼 수�
     </div>
 
     <p style="font-size:12px; color:var(--muted); margin-top:14px; margin-bottom:0">
-      <strong style="color:var(--text)">수렴 목표:</strong>
-      guidance가 ê_τ → 0이 되도록 q̂_τ를 밀어 올림.
-      steady-state: <code>q̂_τ → q̂_prev + u*</code>
+      <strong style="color:var(--text)">다이어그램 읽는 법:</strong>
+      <span style="color:var(--col-prev)">q̂_prev = 0</span>은 이전 planning step이 예측한 현재 상태(기준점).
+      <span style="color:var(--col-real)">q_real</span>은 실제 센서 읽기 — q̂_prev와 다를 때 보정이 필요하다.
+      Outer PID 출력 <span style="color:var(--col-err)">u* = q̂_prev − q_real</span>이 총 보정량.
+      그런데 denoising step τ에서 Tweedie 추정이 이미 <span style="color:var(--col-nat)">corr_τ</span> 만큼 자연 이동했으므로,
+      guidance는 <span style="color:var(--col-tgt)">ê_τ = u* − corr_τ</span> 만 추가 적용한다.
+      <code>q̂_tgt = q̂_prev + u*</code>는 guidance가 q̂_τ를 수렴시키려는 목표점.
+      corr_τ = u*이면 ê_τ = 0, 즉 모델이 이미 자연적으로 완전 보정했으므로 guidance 개입 불필요.
     </p>
   </div>
 
@@ -438,11 +455,70 @@ PushFwd (SO(3)):  δq = ½ · q_ref ⊗ (0, u_lie)    (quaternion kinematics)</c
   <pre><code>src/correction/
   manifold.py          — StateManifold, SO3Component, EuclideanComponent
   pid.py               — PIDController, PIDGains
-  guided_sampler.py    — guided_sample(): denoising-time PID loop
+  guided_sampler.py    — guided_sample(): denoising-time PID loop + obs projection
   controller.py        — TestTimeController: 매 env step에서 act() 호출
   action_correction.py — ActionCorrector: action-space residual
   error_modes.py       — ErrorMode enum (NONE/EUCLIDEAN/MANIFOLD/ACTION/COMBINED)
   rotation_guidance.py — SO(3) ablation registry</code></pre>
+
+  <!-- ─────────────────────────────────────────── -->
+  <h2>9. Observation Projection — Prior Manifold Alignment</h2>
+
+  <p>
+    Sensor noise는 관측값 <code>z_noisy</code>를 학습 때 diffuser가 본 적 없는 분포 밖으로 밀어낸다.
+    이 상태로 diffuser를 conditioning하면 prior <em>p(τ)</em>가 "한 번도 보지 못한 z"에서 plan을 생성한다.
+    Projection step은 <strong>denoising 중에</strong> z를 valid observation manifold <strong>M<sub>z</sub></strong> 위로 끌어당겨
+    이 문제를 해결한다.
+  </p>
+
+  <div class="note">
+    <div class="label">핵심 아이디어</div>
+    Diffuser가 학습한 <strong>p(τ|z)</strong>를 역으로 사용한다.
+    "이 z에서 conditioning했을 때 Tweedie 추정값이 가장 일관되게 재구성되는 z는 무엇인가?"
+    이 질문의 답이 manifold 위의 z*다.
+  </div>
+
+  <!-- Manifold sphere diagram -->
+  <div class="diagram-card" id="proj-card">
+    <h3>Valid Observation Manifold — z_noisy를 드래그하세요</h3>
+    <canvas id="manifold-canvas" height="300"></canvas>
+    <p style="font-size:12px;color:var(--muted);margin-top:14px;margin-bottom:0">
+      <strong style="color:var(--text)">구 표면</strong> = 학습 데이터가 분포하는 valid observation manifold M<sub>z</sub>.
+      <strong style="color:var(--col-real)">z_noisy</strong>는 noise로 인해 구 내부(off-manifold)에 위치.
+      Projection은 z_noisy를 gradient descent로 <strong style="color:var(--col-tgt)">z*</strong>(구 표면)로 이동시킨다.
+      보라 화살표들은 ∇<sub>z</sub> log p(z) 방향을 나타낸다.
+    </p>
+  </div>
+
+  <h3>Projection Algorithm</h3>
+
+  <pre><code>def _project_obs_step(model, z_noisy, x̂₀, τ, α̅_τ, σ_τ, n_steps, lr, λ):
+    z ← z_noisy
+    for _ in range(n_steps):
+        x̃ = √α̅_τ · x̂₀  +  σ_τ · ε          (Tweedie 추정값을 τ 수준으로 re-noise)
+        ε_pred = ε_θ(x̃, τ, z)                 (diffuser forward pass — z에 대해 미분 가능)
+
+        L = ‖ε_pred − ε‖²  +  λ · ‖z − z_noisy‖²
+            ────────────────   ─────────────────────
+            manifold score      anchor (z_noisy로부터 이탈 방지)
+
+        z ← z − lr · ∇_z L                    (model weights frozen)
+    return z                                   ← z* ≈ projection onto M_z</code></pre>
+
+  <div class="table-wrap"><table>
+    <tr><th>파라미터</th><th>설명</th><th>기본값</th></tr>
+    <tr><td><code>z_proj_steps</code></td><td>gradient step 수 (0 = disabled)</td><td>0</td></tr>
+    <tr><td><code>z_proj_lr</code></td><td>projection learning rate</td><td>0.01</td></tr>
+    <tr><td><code>z_proj_lam</code></td><td>anchor weight λ</td><td>0.1</td></tr>
+    <tr><td><code>z_proj_interval</code></td><td>denoising N step마다 1회 적용</td><td>1</td></tr>
+    <tr><td><code>z_proj_tau_max</code></td><td>τ ≤ 이 값일 때만 적용 (None = 항상)</td><td>None</td></tr>
+  </table></div>
+
+  <div class="note">
+    <div class="label">Tweedie 신뢰도와 τ</div>
+    τ가 클 때(denoising 초반) Tweedie 추정 x̂₀가 노이즈가 많아 projection 방향이 부정확할 수 있다.
+    <code>z_proj_tau_max = T//2</code>로 설정하면 denoising 후반부(Tweedie가 수렴한 구간)에만 projection을 적용해 비용 대비 효과를 높일 수 있다.
+  </div>
 
 </div><!-- .wrap -->
 
@@ -609,7 +685,7 @@ PushFwd (SO(3)):  δq = ½ · q_ref ⊗ (0, u_lie)    (quaternion kinematics)</c
     drawDot(xReal, colReal, 'q_real',  Y_AXIS - 10);
     drawDot(xPrev, colPrev, 'q̂_prev',  Y_AXIS - 10);
     drawDot(xNat,  colNat,  'q̂_τ',     Y_AXIS - 10);
-    drawDot(xTgt,  colTgt,  'target',   Y_AXIS - 10);
+    drawDot(xTgt,  colTgt,  'q̂_tgt',   Y_AXIS - 10);
   }
 
   slReal.addEventListener('input', draw);
@@ -622,6 +698,302 @@ PushFwd (SO(3)):  δq = ½ · q_ref ⊗ (0, u_lie)    (quaternion kinematics)</c
     raf = requestAnimationFrame(draw);
   });
 
+  draw();
+})();
+</script>
+
+<script>
+/* ── Manifold sphere diagram (Section 9) ─────────────────────────── */
+(function () {
+  const canvas = document.getElementById('manifold-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+
+  /* z_noisy position relative to sphere centre (CSS pixels) */
+  let znPos = { x: -52, y: 38 };
+  let dragging = false;
+
+  function css(v) {
+    return getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  }
+
+  function draw() {
+    const DPR  = window.devicePixelRatio || 1;
+    const card = document.getElementById('proj-card');
+    const CSSw = card ? card.clientWidth - 48 : 600;
+    const CSSH = 300;
+    canvas.style.width  = CSSw + 'px';
+    canvas.style.height = CSSH + 'px';
+    canvas.width  = CSSw * DPR;
+    canvas.height = CSSH * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    const W = CSSw, H = CSSH;
+    const cx = W * 0.42, cy = H * 0.5;
+    const R  = Math.min(W * 0.36, H * 0.42);
+
+    /* ── theme colours ── */
+    const cBg      = css('--surface');
+    const cAccent  = css('--accent');
+    const cMuted   = css('--muted');
+    const cBorder  = css('--border');
+    const cNoisy   = css('--col-real');    /* red */
+    const cStar    = css('--col-tgt');     /* green */
+    const cArrow   = css('--col-corr');    /* purple */
+    const cText    = css('--text');
+
+    ctx.clearRect(0, 0, W, H);
+
+    /* ── sphere interior glow ── */
+    const glow = ctx.createRadialGradient(cx - R * 0.15, cy - R * 0.1, 0, cx, cy, R);
+    glow.addColorStop(0,   'rgba(60, 72, 120, 0.22)');
+    glow.addColorStop(0.6, 'rgba(20, 24, 45,  0.12)');
+    glow.addColorStop(1,   'rgba(10, 12, 25,  0.0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* ── wireframe: back halves (dashed, dim) ── */
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.strokeStyle = cAccent;
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([4, 5]);
+    /* back equator */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R, R * 0.2, 0, 0, Math.PI);
+    ctx.stroke();
+    /* back meridian */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R * 0.2, R, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    /* 45° latitude back */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - R * 0.5, R * 0.87, R * 0.87 * 0.2, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    /* ── wireframe: front halves (solid) ── */
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    ctx.strokeStyle = cAccent;
+    ctx.lineWidth   = 1;
+    /* front equator */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R, R * 0.2, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    /* front meridian */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R * 0.2, R, 0, 0, Math.PI);
+    ctx.stroke();
+    /* 45° latitude front */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - R * 0.5, R * 0.87, R * 0.87 * 0.2, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    /* ── sphere outline ── */
+    ctx.save();
+    ctx.globalAlpha = 0.68;
+    ctx.strokeStyle = cAccent;
+    ctx.lineWidth   = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    /* ── manifold label (right side) ── */
+    const labelX = cx + R + 14;
+    const labelY = cy - R * 0.3;
+    ctx.save();
+    ctx.globalAlpha = 0.75;
+    ctx.fillStyle   = cAccent;
+    ctx.font        = '600 12px JetBrains Mono, monospace';
+    ctx.textAlign   = 'left';
+    ctx.fillText('Mₚ', labelX, labelY);        /* M_z */
+    ctx.font      = '11px Inter, sans-serif';
+    ctx.fillStyle = cMuted;
+    ctx.fillText('valid manifold', labelX, labelY + 16);
+    ctx.restore();
+
+    /* ── clamp z_noisy inside sphere (leave 8px margin) ── */
+    const maxR = R - 12;
+    const zDist = Math.sqrt(znPos.x ** 2 + znPos.y ** 2);
+    if (zDist > maxR) {
+      znPos.x = znPos.x / zDist * maxR;
+      znPos.y = znPos.y / zDist * maxR;
+    }
+
+    /* z* = projection of z_noisy onto sphere surface */
+    const d = Math.sqrt(znPos.x ** 2 + znPos.y ** 2);
+    const zsPos = d < 2
+      ? { x: R, y: 0 }
+      : { x: znPos.x / d * R, y: znPos.y / d * R };
+
+    const znX = cx + znPos.x, znY = cy + znPos.y;
+    const zsX = cx + zsPos.x, zsY = cy + zsPos.y;
+
+    /* ── gradient arrows along path (∇_z log p(z)) ── */
+    const dirX = zsPos.x - znPos.x, dirY = zsPos.y - znPos.y;
+    const pathLen = Math.sqrt(dirX ** 2 + dirY ** 2);
+    if (pathLen > 20) {
+      const ux = dirX / pathLen, uy = dirY / pathLen;
+      const fracs = [0.18, 0.38, 0.58, 0.76];
+      fracs.forEach((f, i) => {
+        const ax  = znX + f * (zsX - znX);
+        const ay  = znY + f * (zsY - znY);
+        const len = 14 - i * 1.5;
+        const aex = ax + ux * len, aey = ay + uy * len;
+        const alpha = 0.5 - i * 0.08;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = cArrow;
+        ctx.lineWidth   = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(aex, aey);
+        ctx.stroke();
+        /* arrowhead */
+        const angle = Math.atan2(aey - ay, aex - ax);
+        ctx.fillStyle = cArrow;
+        ctx.beginPath();
+        ctx.moveTo(aex, aey);
+        ctx.lineTo(aex - 7 * Math.cos(angle - 0.35), aey - 7 * Math.sin(angle - 0.35));
+        ctx.lineTo(aex - 7 * Math.cos(angle + 0.35), aey - 7 * Math.sin(angle + 0.35));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
+    /* ── projection arrow (z_noisy → z*) ── */
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = cArrow;
+    ctx.lineWidth   = 1.6;
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(znX, znY);
+    ctx.lineTo(zsX, zsY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    /* arrowhead at z* */
+    const ang = Math.atan2(zsY - znY, zsX - znX);
+    ctx.fillStyle = cArrow;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(zsX, zsY);
+    ctx.lineTo(zsX - 10 * Math.cos(ang - 0.32), zsY - 10 * Math.sin(ang - 0.32));
+    ctx.lineTo(zsX - 10 * Math.cos(ang + 0.32), zsY - 10 * Math.sin(ang + 0.32));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    /* ── z_noisy dot ── */
+    /* glow halo */
+    const haloN = ctx.createRadialGradient(znX, znY, 0, znX, znY, 22);
+    haloN.addColorStop(0, 'rgba(224,108,117,0.28)');
+    haloN.addColorStop(1, 'rgba(224,108,117,0.0)');
+    ctx.fillStyle = haloN;
+    ctx.beginPath();
+    ctx.arc(znX, znY, 22, 0, Math.PI * 2);
+    ctx.fill();
+    /* dot */
+    ctx.beginPath();
+    ctx.arc(znX, znY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = cNoisy;
+    ctx.fill();
+    /* label */
+    const lnOffX = znPos.x > 0 ? 10 : -10;
+    const lnAlign = znPos.x > 0 ? 'left' : 'right';
+    ctx.font      = '600 12px JetBrains Mono, monospace';
+    ctx.fillStyle = cNoisy;
+    ctx.textAlign = lnAlign;
+    ctx.fillText('z_noisy', znX + lnOffX, znY - 9);
+    ctx.font      = '11px Inter, sans-serif';
+    ctx.fillStyle = cMuted;
+    ctx.fillText('(off-manifold)', znX + lnOffX, znY + 5);
+
+    /* ── z* dot ── */
+    /* glow halo */
+    const haloS = ctx.createRadialGradient(zsX, zsY, 0, zsX, zsY, 20);
+    haloS.addColorStop(0, 'rgba(152,195,121,0.30)');
+    haloS.addColorStop(1, 'rgba(152,195,121,0.0)');
+    ctx.fillStyle = haloS;
+    ctx.beginPath();
+    ctx.arc(zsX, zsY, 20, 0, Math.PI * 2);
+    ctx.fill();
+    /* dot */
+    ctx.beginPath();
+    ctx.arc(zsX, zsY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = cStar;
+    ctx.fill();
+    /* label */
+    const lsOffX = zsPos.x > 0 ? 12 : -12;
+    const lsAlign = zsPos.x > 0 ? 'left' : 'right';
+    ctx.font      = '600 13px JetBrains Mono, monospace';
+    ctx.fillStyle = cStar;
+    ctx.textAlign = lsAlign;
+    ctx.fillText('z*', zsX + lsOffX, zsY - 9);
+    ctx.font      = '11px Inter, sans-serif';
+    ctx.fillStyle = cMuted;
+    ctx.fillText('(projected)', zsX + lsOffX, zsY + 5);
+
+    /* ── "off-manifold" interior label ── */
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle   = cText;
+    ctx.font        = 'italic 11px Inter, sans-serif';
+    ctx.textAlign   = 'center';
+    ctx.fillText('off-manifold', cx, cy + R * 0.62);
+    ctx.restore();
+
+    /* ── drag hint ── */
+    ctx.font      = '11px Inter, sans-serif';
+    ctx.fillStyle = cMuted;
+    ctx.textAlign = 'center';
+    ctx.globalAlpha = 0.55;
+    ctx.fillText('drag  z_noisy', cx, cy + R + 20);
+    ctx.globalAlpha = 1;
+  }
+
+  /* ── pointer helpers ── */
+  function toLocal(e) {
+    const rect = canvas.getBoundingClientRect();
+    const src  = e.touches ? e.touches[0] : e;
+    const card = document.getElementById('proj-card');
+    const CSSw = card ? card.clientWidth - 48 : 600;
+    const R    = Math.min(CSSw * 0.36, 300 * 0.42);
+    const cx   = CSSw * 0.42, cy = 300 * 0.5;
+    return {
+      x: (src.clientX - rect.left) * (canvas.width / (window.devicePixelRatio || 1) / rect.width) - cx,
+      y: (src.clientY - rect.top)  * (canvas.height / (window.devicePixelRatio || 1) / rect.height) - cy,
+      R
+    };
+  }
+
+  function nearZnoisy(lx, ly) {
+    return Math.sqrt((lx - znPos.x) ** 2 + (ly - znPos.y) ** 2) < 16;
+  }
+
+  canvas.addEventListener('mousedown',  e => { const l = toLocal(e); if (nearZnoisy(l.x, l.y)) { dragging = true; e.preventDefault(); } });
+  canvas.addEventListener('mousemove',  e => { if (!dragging) return; const l = toLocal(e); znPos.x = l.x; znPos.y = l.y; draw(); });
+  canvas.addEventListener('mouseup',    () => { dragging = false; });
+  canvas.addEventListener('mouseleave', () => { dragging = false; });
+  canvas.addEventListener('touchstart', e => { const l = toLocal(e); if (nearZnoisy(l.x, l.y)) { dragging = true; e.preventDefault(); } }, { passive: false });
+  canvas.addEventListener('touchmove',  e => { if (!dragging) return; e.preventDefault(); const l = toLocal(e); znPos.x = l.x; znPos.y = l.y; draw(); }, { passive: false });
+  canvas.addEventListener('touchend',   () => { dragging = false; });
+
+  /* cursor hint */
+  canvas.addEventListener('mousemove', e => {
+    const l = toLocal(e);
+    canvas.style.cursor = (!dragging && nearZnoisy(l.x, l.y)) ? 'grab' : (dragging ? 'grabbing' : 'default');
+  });
+
+  let raf;
+  window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); });
   draw();
 })();
 </script>
